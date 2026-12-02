@@ -5,7 +5,7 @@ Step-by-step scripts that turn a raw MD trajectory into a presentation-ready mov
 - Movie making: [Movie making](#movie-making)
 - VR viewer: [VR Quick Start](#vr-quick-start)
 - How the viewer works, the bridge protocol and tests: [docs/DEVELOPER.md](docs/DEVELOPER.md)
-- Headset tests, launch procedures and open issues: [docs/VR_ISSUES.md](docs/VR_ISSUES.md)
+- Running it with a headset at the lab, tested hardware and known headset issues: [docs/LAB_SETUP.md](docs/LAB_SETUP.md)
 
 ## Repository layout
 
@@ -16,7 +16,7 @@ Step-by-step scripts that turn a raw MD trajectory into a presentation-ready mov
 | `start_vr.tcl`, `VMD_VR_Bridge/` | VMD side of the VR viewer: launcher and TCP bridge, with its regression tests. |
 | `Unity_VR_Client/` | Unity 6 project of the VR viewer. Build output goes to the ignored `Unity_VR_Client/Builds/`. |
 | `vr.cmd`, `tools/` | The `vr build / run / deploy / test` command line (`tools/vr.ps1`) and the lab bundle templates (`tools/bundle/`). See [Build, run, deploy](#build-run-deploy). |
-| `docs/` | `DEVELOPER.md` (viewer internals), `COORDINATE_PLAYBACK.md` (live renderers and their tests), `VR_ISSUES.md` (headset tests and issues). |
+| `docs/` | `DEVELOPER.md` (viewer internals), `COORDINATE_PLAYBACK.md` (live renderers and their tests), `LAB_SETUP.md` (headset launch procedures and known issues). |
 | `local/` | Ignored; for private data and local exports. |
 
 ## Movie making
@@ -155,7 +155,7 @@ The scripts above produced a movie of four key conformational changes of MutLα 
 
 ## VMD and Unity viewer
 
-An experimental local viewer: VMD supplies the molecule, its representations and trajectory coordinates through a TCP bridge, and a Unity client draws them on the desktop, in the XR Interaction Simulator or in a PC VR headset on the same computer. Unity plays the trajectory itself; pausing and seeking set VMD to the same frame. Tested on a Valve Index (SteamVR) and on a Meta Quest over Meta Horizon Link with a USB cable; see [docs/VR_ISSUES.md](docs/VR_ISSUES.md).
+An experimental local viewer: VMD supplies the molecule, its representations and trajectory coordinates through a TCP bridge, and a Unity client draws them on the desktop, in the XR Interaction Simulator or in a PC VR headset on the same computer. Unity plays the trajectory itself; pausing and seeking set VMD to the same frame. Tested on a Valve Index (SteamVR) and on a Meta Quest over Meta Horizon Link with a USB cable; see [docs/LAB_SETUP.md](docs/LAB_SETUP.md).
 
 ### VR Quick Start
 
@@ -222,7 +222,7 @@ Wait for `VMD-VR bridge listening on localhost:45454`. `start_vr.tcl` hides the 
 | --- | --- |
 | Unity Editor, no headset | In Unity Hub, open the `Unity_VR_Client` folder as a project. Open `Assets/Scenes/SampleScene.unity` and enter **Play** mode. The Editor uses the XR Interaction Simulator by default (see [XR modes](docs/DEVELOPER.md#xr-modes)). |
 | Built player on this PC | `vr build` once, then `vr run -Runtime desktop`, `xrsim` (Meta XR Simulator) or `steamvr`. See [Build, run, deploy](#build-run-deploy). |
-| Lab bundle with a headset | Double-click `Start_Index_SteamVR.cmd`, or for a Quest start Link in the headset first and then double-click `Start_Quest_MetaLink.cmd`. See the bundle's `INSTRUCTIONS.txt` and [docs/VR_ISSUES.md](docs/VR_ISSUES.md). |
+| Lab bundle with a headset | Double-click `Start_Index_SteamVR.cmd`, or for a Quest start Link in the headset first and then double-click `Start_Quest_MetaLink.cmd`. See the bundle's `INSTRUCTIONS.txt` and [docs/LAB_SETUP.md](docs/LAB_SETUP.md). |
 
 VMD and the viewer can start in either order; the viewer retries every 2 s. Start playback with **Enter** in the Game view or desktop window, or with the right **A** button in a headset. See [Controls](#controls).
 
@@ -363,7 +363,7 @@ Run the commands from the repository root in a Command Prompt or PowerShell (`vr
 | `vr deploy [-Target all\|index\|quest] [-SkipBuild] [-LocalExamples]` | Builds SPI and MultiPass (unless `-SkipBuild`) and writes the lab bundle `Builds/deploy/VMD_VR_Lab_<date>_<commit>.zip` (contents below). |
 | `vr test` | Runs the four bridge regression tests in VMD text mode and summarizes them (see [Validation](docs/DEVELOPER.md#validation)). |
 
-**Lab bundle.** The zip holds both players, `start_vr.tcl`, the bridge (without its tests), `animation/render.tcl`, `animation/vr_prepare.tcl`, `animation/split_large_reps.tcl`, the sample data, `docs/VR_ISSUES.md`, `INSTRUCTIONS.txt` (from `tools/bundle/`), `run_player.cmd` and the double-click launchers. The lab PC needs no Unity, Git or checkout.
+**Lab bundle.** The zip holds both players, `start_vr.tcl`, the bridge (without its tests), `animation/render.tcl`, `animation/vr_prepare.tcl`, `animation/split_large_reps.tcl`, the sample data, `docs/LAB_SETUP.md`, `INSTRUCTIONS.txt` (from `tools/bundle/`), `run_player.cmd` and the double-click launchers. The lab PC needs no Unity, Git or checkout.
 
 - `-Target index` or `quest` packs only that headset's launchers (plus `Start_Desktop.cmd`) and adds `_index` or `_quest` to the name.
 - `-LocalExamples` also packs this checkout's git-ignored `animation/*.tcl` scripts and `data/` files (not movies or subfolders), lists them in `EXTRA_EXAMPLES.txt` and adds `_examples` to the name.
@@ -378,7 +378,7 @@ The launchers pick the runtime for that launch only, from the registered OpenXR 
 | `Start_Quest_SteamLink.cmd` | Meta Quest over the Steam Link app (SteamVR); connect Steam Link first. |
 | `Start_Desktop.cmd` | No headset (`-desktop`). |
 
-The launchers start the Multi-pass player, because the Single Pass Instanced player showed one eye only on a Valve Index ([docs/VR_ISSUES.md](docs/VR_ISSUES.md), issue 9). Add `SPI` as the first argument (for example `Start_Index_SteamVR.cmd SPI`) to start the SPI player instead.
+The launchers start the Multi-pass player, because the Single Pass Instanced player showed one eye only on a Valve Index ([known headset issues](docs/LAB_SETUP.md#known-headset-issues)). Add `SPI` as the first argument (for example `Start_Index_SteamVR.cmd SPI`) to start the SPI player instead.
 
 **Meta XR Simulator.** `vr run` (default `-Runtime xrsim`) needs Meta XR Simulator for Windows from Meta's download page, which asks you to accept Meta's license. It finds `meta_openxr_simulator.json` through the registered OpenXR runtimes, under `Program Files` or `AppData\Local`, or through the `VMD_XRSIM_JSON` environment variable. The simulator runs on Windows and macOS only; there is no Linux build, so it cannot run in WSL or a Linux container. Its "headless" mode means that Meta's `metavr` command-line tool drives it; the simulator still opens a window.
 
@@ -389,6 +389,6 @@ The launchers start the Multi-pass player, because the Single Pass Instanced pla
 - VMD and the viewer must run on the same PC; a headset works only as a PC VR display of that PC.
 - `[Unity live]` needs one visible top molecule whose reps all use VDW, CPK, protein NewCartoon or QuickSurf with a supported coloring, a fixed selection and an opaque material. Anything else uses the `[VMD mesh]` route, whose playback deforms exported meshes approximately and which is not highlighted.
 - The viewer's lighting and transparency may differ from VMD's.
-- Air Link and the Steam Link app are untested with the Quest, and some changes are not yet verified on a headset; see [docs/VR_ISSUES.md](docs/VR_ISSUES.md).
+- Air Link and the Steam Link app are untested with the Quest; see [docs/LAB_SETUP.md](docs/LAB_SETUP.md).
 
 The full list, with memory and file limits, is in [docs/DEVELOPER.md](docs/DEVELOPER.md#current-behavior-and-limitations).

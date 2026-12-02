@@ -37,8 +37,7 @@ using UnityEngine.XR.OpenXR;
 // and the runtime reports a user present) and then until the head pose has been steady for a
 // second, so a headset that is still lying on a desk, being picked up or being put on does not fix
 // the view. (SteamVR reports a tracked, perfectly steady head while the headset lies on a desk;
-// placing from that pose put the molecule at desk height, facing away; see docs/VR_ISSUES.md,
-// issue 8.) Recenter and ToggleImmersive place it again, and so does a change of the runtime's
+// placing from that pose put the molecule at desk height, facing away.) Recenter and ToggleImmersive place it again, and so does a change of the runtime's
 // tracking origin (for example a system recenter with the headset's menu button).
 //
 // Viewpoint diagnostics: every placement and the tracking origin setup are logged with the prefix
@@ -46,7 +45,7 @@ using UnityEngine.XR.OpenXR;
 // simulator run and a headset Player.log can be compared line by line. "vr run" prints them.
 //
 // Placement defaults were tuned on a Valve Index and apply to every headset. See
-// docs/VR_ISSUES.md for the tested hardware and headset launch procedures.
+// docs/LAB_SETUP.md for the tested hardware and headset launch procedures.
 [DefaultExecutionOrder(-1000)]
 public class VMDXRBootstrap : MonoBehaviour
 {
@@ -88,8 +87,7 @@ public class VMDXRBootstrap : MonoBehaviour
     // (ViewTarget): x to the right, y up from eye height, z ahead. Relative to the eyes, not the
     // floor, so it lands at the same place in view whether the user sits or stands, and a runtime
     // that reports the floor height differently cannot move it. (Until 2026-11-14 y was 1.3 m above
-    // the floor, a value chosen while the eyes were placed about 1.4 m too high; see
-    // docs/VR_ISSUES.md, issue 7.)
+    // the floor, a value chosen while the eyes were placed about 1.4 m too high.)
     [Tooltip("Molecule center relative to the eyes, along the head's heading: x right, y up, z ahead, in meters.")]
     [SerializeField] private Vector3 moleculeOffsetFromEye = new Vector3(0f, -0.15f, 1.5f);
     [Tooltip("Radius of the molecule's bounding sphere after fitting, in meters.")]

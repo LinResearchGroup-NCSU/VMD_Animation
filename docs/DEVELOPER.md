@@ -3,7 +3,7 @@
 How the viewer works, for people changing it. To use it, start with the [VR Quick Start](../README.md#vr-quick-start). Related documents:
 
 - [COORDINATE_PLAYBACK.md](COORDINATE_PLAYBACK.md): the live renderers (VDW/CPK, NewCartoon, QuickSurf), a small-frame manual test and their Unity checks.
-- [VR_ISSUES.md](VR_ISSUES.md): headset tests, launch procedures, hardware differences and open issues.
+- [LAB_SETUP.md](LAB_SETUP.md): headset launch procedures, tested hardware, headset differences and known headset issues.
 
 ## Overview
 
@@ -152,7 +152,7 @@ Scripts under `Unity_VR_Client/Assets/Scripts/`:
 
 **Startup.** XR Plug-in Management does not initialize XR on startup, so a missing runtime never blocks Play mode. The bootstrap chooses Headset mode in `Awake` but starts XR a few frames later, after the player has applied its startup window resolution; starting XR earlier made that switch fail ("Couldn't switch to requested monitor resolution") or hang on a PC with both integrated and NVIDIA graphics. If XR does not start, the scene reloads in Desktop mode; the log shows the chosen mode and `XR started.` on success.
 
-**Tracking origin.** Once XR runs, the bootstrap makes the XR Origin apply the runtime's tracking origin mode. `XROrigin` sets it up in its own `Start`, before XR exists, and would otherwise keep its 1.36 m Device-mode camera height on top of the runtime's floor-relative head pose (seen in Meta XR Simulator as eyes at about 3 m; [VR_ISSUES.md](VR_ISSUES.md) issue 7).
+**Tracking origin.** Once XR runs, the bootstrap makes the XR Origin apply the runtime's tracking origin mode. `XROrigin` sets it up in its own `Start`, before XR exists, and would otherwise keep its 1.36 m Device-mode camera height on top of the runtime's floor-relative head pose (seen in Meta XR Simulator as eyes at about 3 m).
 
 **Placement.** In Simulator and Headset modes the molecule is scaled to a 0.8 m radius and placed 0.15 m below eye level and 1.5 m in front of the user, along the direction the head faces (SteamVR's play-area forward need not match it); size and offset are fields on the component. This happens once, when the molecule first appears, and the status panel is placed with it; drawing-method switches and reconnects keep the user's grabs and scaling, and Recenter fits it again. In Headset mode the first fit waits until the headset is in use (the OpenXR session is focused and the runtime reports a user present), then until the head pose has been steady for 1 s (moved less than 5 cm and turned less than 10°; at most 10 s), so a headset lying on a desk, being picked up or being put on does not fix the view; it also turns the molecule's front toward the user. When the runtime moves its tracking origin (a system recenter, a new play area), the molecule and the panel are placed again. Immersive size is a 4 m radius centered at head height and slightly ahead (`immersiveRadius`, `immersiveCenterAhead`); the molecule shaders draw both faces, so inside a closed surface such as QuickSurf the user sees its inner side.
 
@@ -160,7 +160,7 @@ Scripts under `Unity_VR_Client/Assets/Scripts/`:
 
 **Background.** In Simulator and Headset modes the head camera clears to a plain dark gray (`xrBackground` on `VMDXRBootstrap`) instead of the default skybox, whose horizon and ground do not match the real floor. The desktop camera keeps the skybox.
 
-**Headset connection.** The bridge listens only on `127.0.0.1` and exports meshes through local files, so the headset must run as a PC VR display of the computer running VMD (Quest Link, Air Link or SteamVR). A standalone headset app cannot reach the bridge. The code does not branch on the headset model; the differences between the tested headsets are in [VR_ISSUES.md](VR_ISSUES.md#what-differs-from-the-index).
+**Headset connection.** The bridge listens only on `127.0.0.1` and exports meshes through local files, so the headset must run as a PC VR display of the computer running VMD (Quest Link, Air Link or SteamVR). A standalone headset app cannot reach the bridge. The code does not branch on the headset model; the differences between the tested headsets are in [LAB_SETUP.md](LAB_SETUP.md#what-differs-between-the-headsets).
 
 ### Input
 
@@ -174,7 +174,7 @@ Scripts under `Unity_VR_Client/Assets/Scripts/`:
 
 ### Stereo rendering
 
-The OpenXR runtime supplies each eye's view and projection, distortion correction and frame timing. In OpenXR render mode **Single Pass Instanced**, Unity renders both eyes into one texture array, so every custom shader must carry Unity's stereo-instancing macros (`UNITY_VERTEX_INPUT_INSTANCE_ID`, `UNITY_VERTEX_OUTPUT_STEREO`, `UNITY_SETUP_INSTANCE_ID`, `UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO`, and `UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX` in the fragment shader, which also selects the per-eye `_WorldSpaceCameraPos`); without them the geometry appears in only one eye. The four shaders under `Assets/Resources/` carry them. **Multi-pass** (Project Settings → XR Plug-in Management → OpenXR) renders each eye separately at roughly twice the GPU cost; the lab launchers use a Multi-pass build because SPI showed one eye only on a Valve Index ([VR_ISSUES.md](VR_ISSUES.md) issue 9).
+The OpenXR runtime supplies each eye's view and projection, distortion correction and frame timing. In OpenXR render mode **Single Pass Instanced**, Unity renders both eyes into one texture array, so every custom shader must carry Unity's stereo-instancing macros (`UNITY_VERTEX_INPUT_INSTANCE_ID`, `UNITY_VERTEX_OUTPUT_STEREO`, `UNITY_SETUP_INSTANCE_ID`, `UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO`, and `UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX` in the fragment shader, which also selects the per-eye `_WorldSpaceCameraPos`); without them the geometry appears in only one eye. The four shaders under `Assets/Resources/` carry them. **Multi-pass** (Project Settings → XR Plug-in Management → OpenXR) renders each eye separately at roughly twice the GPU cost; the lab launchers use a Multi-pass build because SPI showed one eye only on a Valve Index ([LAB_SETUP.md](LAB_SETUP.md#known-headset-issues)).
 
 ## Highlighting
 
@@ -190,7 +190,7 @@ The OpenXR runtime supplies each eye's view and projection, distortion correctio
 - VDW and CPK: the first drawn sphere the ray enters.
 - NewCartoon: the first atom within 4 Å of the ray (**Pick Radius** on the component).
 
-The nearest hit wins. A surface or sphere that contains the hand is passed through, so at immersive size the ray picks what it points at; only what the ray enters is picked, never just the structure around the hand. Nothing is picked while the ray rests on the status panel, and the highlight clears about 0.25 s after the ray leaves the molecule. The Near-Far interactor hides its ray while the hand is inside the molecule's grab volume, which at immersive size is all the time; the controller's aim is still used, and a thin white pointer line from the hand to the hit (or 3 m ahead) shows it. In Simulator mode the pick follows the mouse cursor (the camera's ray through it) instead of the controller's ray: the simulator aims the controller at the point where the cursor's physics ray hits the molecule's grab volume, so the controller's own ray passes beside the atom under the cursor. Each change of the pointed part is logged as a `[VMDHighlight]` line. Checked on a Valve Index (2026-11-18, [VR_ISSUES.md](VR_ISSUES.md) issue 10), not yet on a Meta Quest.
+The nearest hit wins. A surface or sphere that contains the hand is passed through, so at immersive size the ray picks what it points at; only what the ray enters is picked, never just the structure around the hand. Nothing is picked while the ray rests on the status panel, and the highlight clears about 0.25 s after the ray leaves the molecule. The Near-Far interactor hides its ray while the hand is inside the molecule's grab volume, which at immersive size is all the time; the controller's aim is still used, and a thin white pointer line from the hand to the hit (or 3 m ahead) shows it. In Simulator mode the pick follows the mouse cursor (the camera's ray through it) instead of the controller's ray: the simulator aims the controller at the point where the cursor's physics ray hits the molecule's grab volume, so the controller's own ray passes beside the atom under the cursor. Each change of the pointed part is logged as a `[VMDHighlight]` line. Checked on a Valve Index (2026-11-18), not yet on a Meta Quest.
 
 ## Rendering
 
@@ -233,7 +233,7 @@ flowchart TD
 - Once the coordinate buffer is full, `TRAJ_CHECK` validates the snapshot at 0.75-second intervals. The paused mesh route polls the scene signature every 0.5 seconds and coalesces refresh requests. Camera-only changes do not trigger an export. In-place coordinate, radius or bond edits not reflected in scene settings require restarting Play mode.
 - The coordinate buffer defaults to 24 frames and targets 64 MiB of positions, with a minimum of two frames (one for a single-frame molecule). This excludes metadata, rendering buffers and parsing allocations. Requests contain at most four frames, reduced for large molecules. QuickSurf uses a bounded GPU grid and may coarsen its spacing; its surface can lag the displayed coordinate frame.
 - On the VMD mesh route the playback speed is an upper limit, since each step also waits for VMD's export.
-- Headset mode has been tested on a Valve Index and on a Meta Quest over USB Link; Quest Air Link and Steam Link are untested, and some changes made after the Index tests are still unverified (see [VR_ISSUES.md](VR_ISSUES.md)). Standalone (untethered) headset apps, atom picking beyond the part under the ray, and cross-computer mesh transfer are outside this phase.
+- Headset mode has been tested on a Valve Index and on a Meta Quest over USB Link; Quest Air Link and Steam Link are untested (see [LAB_SETUP.md](LAB_SETUP.md)). Standalone (untethered) headset apps, atom picking beyond the part under the ray, and cross-computer mesh transfer are outside this phase.
 
 ## Validation
 

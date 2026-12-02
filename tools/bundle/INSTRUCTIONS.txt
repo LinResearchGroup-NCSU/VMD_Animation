@@ -1,5 +1,5 @@
 VMD -> Unity VR viewer: quick start ({{BUNDLE}})
-Full procedure, checks and known issues: docs\VR_ISSUES.md in this folder.
+Full procedure, checks and known issues: docs\LAB_SETUP.md in this folder.
 
 HOW IT WORKS
    This PC runs VMD and the viewer and renders the picture. The headset only displays it and

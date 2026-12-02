@@ -474,7 +474,7 @@ function Invoke-Deploy {
         Write-Ok ('Local examples: ' + ((@($extraScripts | ForEach-Object Name) + @($extraData | ForEach-Object Name)) -join ', '))
     }
     $docs = New-Item -ItemType Directory -Force -Path (Join-Path $bundle 'docs')
-    Copy-Item -LiteralPath (Join-Path $Root 'docs\VR_ISSUES.md') -Destination $docs.FullName
+    Copy-Item -LiteralPath (Join-Path $Root 'docs\LAB_SETUP.md') -Destination $docs.FullName
 
     $templates = Join-Path $PSScriptRoot 'bundle'
     Copy-Item -LiteralPath (Join-Path $templates 'run_player.cmd') -Destination $bundle

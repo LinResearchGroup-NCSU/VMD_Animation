@@ -18,7 +18,7 @@ using UnityEngine.XR.Interaction.Toolkit.Transformers;
 // Grab diagnostics: every grab and release, and every HeldLogSeconds while held, is logged with the
 // prefix "[VMDGrab]" and the select input of each holding interactor (value and pressed state), so a
 // headset Player.log shows what keeps the molecule held. On 2026-11-17 the molecule followed the
-// Index controller ray whether or not the grip was squeezed (docs/VR_ISSUES.md, issue 2).
+// Index controller ray whether or not the grip was squeezed.
 [RequireComponent(typeof(MoleculeRenderer))]
 public class VMDMoleculeGrab : MonoBehaviour
 {
