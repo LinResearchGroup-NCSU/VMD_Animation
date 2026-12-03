@@ -17,7 +17,7 @@
 # - NewCartoon exports for a synthetic molecule with a complete backbone.
 #
 # Output goes to ../Unity_VR_Client/Temp/static-export-tests/ (ignored by Git): results.txt
-# with PASS lines, or a FAIL line with the error; one <name>.json manifest per successful
+# with PASS lines, or a FAIL line with the error, and DONE at the end; one <name>.json manifest per successful
 # export; error.json; backbone.pdb; and the exported files under exports_<pid>/.
 source ./vmd_vr_bridge.tcl
 # Keep this suite's six exports for later parser checks; production keeps three.
@@ -107,5 +107,8 @@ if {[catch {
     puts $report "FAIL $error"
     puts $report [dict get $options -errorinfo]
 }
+# The script ran to the end: "vr test" treats a results.txt without this line as a run in which
+# VMD crashed (see _test_colors.tcl) and runs the script again.
+puts $report DONE
 close $report
 quit

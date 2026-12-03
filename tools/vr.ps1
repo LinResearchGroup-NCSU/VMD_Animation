@@ -574,7 +574,9 @@ function Invoke-Test {
             }
             'static_export' {
                 $source = Join-Path $Project 'Temp\static-export-tests\results.txt'
-                if ((Test-Path -LiteralPath $source) -and (Get-Item -LiteralPath $source).LastWriteTime -ge $started.AddSeconds(-2)) {
+                # The script writes results as it goes; only a file that ends with DONE is complete.
+                if ((Test-Path -LiteralPath $source) -and (Get-Item -LiteralPath $source).LastWriteTime -ge $started.AddSeconds(-2) -and
+                    (Get-Content -LiteralPath $source) -contains 'DONE') {
                     $lines = Get-Content -LiteralPath $source
                     $passCount = @($lines | Where-Object { $_ -like 'PASS *' }).Count
                     $failCount = @($lines | Where-Object { $_ -like 'FAIL *' }).Count
