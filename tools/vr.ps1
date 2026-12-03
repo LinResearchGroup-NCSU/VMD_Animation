@@ -29,8 +29,9 @@
         Builds SPI and MultiPass (unless -SkipBuild) and writes the lab bundle
         Unity_VR_Client\Builds\deploy\VMD_VR_Lab_<date>_<commit>.zip with double-click launchers.
         -LocalExamples also packs the local examples, that is the git-ignored animation\*.tcl
-        scripts and data\ files (not movies or subfolders), and lists them in EXTRA_EXAMPLES.txt;
-        the name ends in _examples.
+        scripts and data\ files (not movies), and lists them in EXTRA_EXAMPLES.txt; the name ends
+        in _examples. A data\ subfolder is packed only when it holds a scene file (.vmd or .tcl),
+        with that file and the files it names.
 
     test
         Runs the VMD bridge regression tests (VMD_VR_Bridge\_test_*.tcl) in VMD text mode.
@@ -456,10 +457,28 @@ function Invoke-Deploy {
         $extraScripts | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $animation.FullName }
         $extraData = @($ignored | Where-Object { $_ -match '^data/[^/]+$' -and $_ -notmatch '\.mp4$' } | ForEach-Object { Get-Item -LiteralPath (Join-Path $Root $_) })
         $extraData | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $data.FullName }
+        # Example folders: a data\ subfolder with a scene file (.vmd or .tcl, which loads its data
+        # relative to itself) is packed with that file and the files it names, so raw inputs and
+        # helper scripts it does not load stay out. Subfolders without a scene file are skipped.
+        $extraScenes = @(); $extraFolderFiles = @()
+        $subfolderFiles = @($ignored | Where-Object { $_ -match '^data/[^/]+/[^/]+$' })
+        foreach ($group in ($subfolderFiles | Group-Object { ($_ -split '/')[1] })) {
+            $scenes = @($group.Group | Where-Object { $_ -match '\.(vmd|tcl)$' })
+            if ($scenes.Count -eq 0) { Write-Warn "data/$($group.Name) has no .vmd or .tcl scene file; not packed."; continue }
+            $sceneText = ($scenes | ForEach-Object { Get-Content -LiteralPath (Join-Path $Root $_) -Raw }) -join "`n"
+            $keep = @($group.Group | Where-Object { $scenes -contains $_ -or $sceneText.Contains((Split-Path -Leaf $_)) })
+            $folder = New-Item -ItemType Directory -Force -Path (Join-Path $data.FullName $group.Name)
+            foreach ($file in $keep) { Copy-Item -LiteralPath (Join-Path $Root $file) -Destination $folder.FullName }
+            $extraScenes += $scenes
+            $extraFolderFiles += $keep
+            $left = @($group.Group | Where-Object { $keep -notcontains $_ } | ForEach-Object { Split-Path -Leaf $_ })
+            if ($left.Count -gt 0) { Write-Host "    Not packed from data/$($group.Name) (not named by its scene file): $($left -join ', ')" }
+        }
         $lines = @('Extra examples in this bundle (local test data, not in the repository).', '',
             'In the VMD Tk Console, after cd to this folder (see INSTRUCTIONS.txt), run one of these',
             'instead of "source animation/render.tcl", then "source start_vr.tcl":', '')
         foreach ($script in $extraScripts) { $lines += "  source animation/$($script.Name)" }
+        foreach ($scene in $extraScenes) { $lines += "  source $scene        (then vr_prepare, below)" }
         $lines += @('', 'A scene whose script uses drawing methods Unity cannot draw itself (Lines, Licorice,',
             'Points, smoothing, transparent materials) can be adapted first, before start_vr.tcl',
             '(see the comments at the top of animation/vr_prepare.tcl):', '',
@@ -470,8 +489,9 @@ function Invoke-Deploy {
             '  source animation/split_large_reps.tcl', '  split_large_reps top -unit block 1268', '',
             'unsplit_large_reps restores the original reps.', '', 'Data files:')
         foreach ($file in $extraData) { $lines += "  data/$($file.Name)" }
+        foreach ($file in $extraFolderFiles) { $lines += "  $file" }
         [System.IO.File]::WriteAllText((Join-Path $bundle 'EXTRA_EXAMPLES.txt'), (($lines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
-        Write-Ok ('Local examples: ' + ((@($extraScripts | ForEach-Object Name) + @($extraData | ForEach-Object Name)) -join ', '))
+        Write-Ok ('Local examples: ' + ((@($extraScripts | ForEach-Object Name) + @($extraData | ForEach-Object Name) + $extraFolderFiles) -join ', '))
     }
     $docs = New-Item -ItemType Directory -Force -Path (Join-Path $bundle 'docs')
     Copy-Item -LiteralPath (Join-Path $Root 'docs\LAB_SETUP.md') -Destination $docs.FullName

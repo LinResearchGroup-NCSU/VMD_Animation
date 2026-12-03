@@ -354,7 +354,7 @@ Run the commands from the repository root in a Command Prompt or PowerShell (`vr
 **Lab bundle.** The zip holds both players, `start_vr.tcl`, the bridge (without its tests), `animation/render.tcl`, `animation/vr_prepare.tcl`, `animation/split_large_reps.tcl`, the sample data, `docs/LAB_SETUP.md`, `INSTRUCTIONS.txt` (from `tools/bundle/`), `run_player.cmd` and the double-click launchers. The lab PC needs no Unity, Git or checkout.
 
 - `-Target index` or `quest` packs only that headset's launchers (plus `Start_Desktop.cmd`) and adds `_index` or `_quest` to the name.
-- `-LocalExamples` also packs this checkout's git-ignored `animation/*.tcl` scripts and `data/` files (not movies or subfolders), lists them in `EXTRA_EXAMPLES.txt` and adds `_examples` to the name.
+- `-LocalExamples` also packs this checkout's git-ignored `animation/*.tcl` scripts and `data/` files (not movies), lists them in `EXTRA_EXAMPLES.txt` and adds `_examples` to the name. A `data/` subfolder is packed only when it holds a scene file (`.vmd` or `.tcl`), with that file and the files it names; other files in it, such as a raw trajectory the scene does not load, stay out.
 - A checkout with uncommitted changes to tracked files gets `-dirty` after the commit.
 
 The launchers pick the runtime for that launch only, from the registered OpenXR runtimes (readable without admin rights) or the usual install folders, and say so if none is found:
