@@ -90,6 +90,7 @@ When a client connects, the bridge sends `READY VMD_VR_BRIDGE <protocolVersion>`
 | `STEP <delta>` | Move forward or backward by a number of frames, clamped to the valid range. |
 | `HIGHLIGHT <selection>` | Legacy: add a VDW representation in VMD for `N_DOMAIN`, `C_DOMAIN` or `LINKER`; `ALL` removes it. Unity no longer uses it. |
 | `SELECT <requestId> <selection>` | Resolve a selection name or VMD selection text on the top molecule to atom indices, without changing VMD. Replies `SELJSON {"requestId":…,"atomCount":…,"label":…,"indices":[…]}`, or `SELJSON` with `"error"`. |
+| `SELECTIONS <requestId>` | List the defined selection names (except `ALL`) in order, so the viewer takes its highlight parts from VMD. Replies `SELJSON {"requestId":…,"ok":true,"names":[…]}`; the list is empty when none are defined. |
 | `GET_COORDS` | Return the current top molecule's atom coordinates. |
 | `GET_SCENE_STATE` | Return the scene signature used to detect representation, visibility and frame changes. |
 | `EXPORT_SCENE <requestId>` | Export the visible VMD scene to OBJ/MTL and return its local path. |
@@ -104,7 +105,7 @@ When a client connects, the bridge sends `READY VMD_VR_BRIDGE <protocolVersion>`
 
 ### Named selections
 
-The `selections` array in `vmd_vr_bridge.tcl` maps names to VMD selection text for `SELECT` and `HIGHLIGHT`; `::vrbridge::define_selection` adds or replaces entries (see [Changing what is highlighted](../README.md#changing-what-is-highlighted)). The built-in `N_DOMAIN`, `C_DOMAIN` and `LINKER` hard-code the residue ranges of the MutLα sample. They do not identify domains in other proteins or numbering schemes. VMD's `resid` is the residue identifier, not the atom index, and the expressions do not restrict `chain` or `segname`, so repeated residue IDs across chains can include unintended atoms. `ALL` is reserved; `HIGHLIGHT ALL` removes the added representation and does no domain detection.
+The `selections` array in `vmd_vr_bridge.tcl` maps names to VMD selection text for `SELECT` and `HIGHLIGHT`, and `selection_order` keeps the names in the order `SELECTIONS` reports them. `::vrbridge::define_selection` adds a name at the end or replaces one in place, `::vrbridge::remove_selection` removes one and `::vrbridge::clear_selections` removes all but `ALL` (see [Changing what is highlighted](../README.md#changing-what-is-highlighted)). Sourcing the bridge again restores the built-in names first and keeps names defined earlier in the session after them. The built-in `N_DOMAIN`, `C_DOMAIN` and `LINKER` hard-code the residue ranges of the MutLα sample. They do not identify domains in other proteins or numbering schemes. VMD's `resid` is the residue identifier, not the atom index, and the expressions do not restrict `chain` or `segname`, so repeated residue IDs across chains can include unintended atoms. `ALL` is reserved; `HIGHLIGHT ALL` removes the added representation and does no domain detection.
 
 ## Unity client
 
@@ -178,13 +179,13 @@ The OpenXR runtime supplies each eye's view and projection, distortion correctio
 
 ## Highlighting
 
-`VMDHighlightController` sends `SELECT <requestId> <selection>`; the bridge resolves the selection on the top molecule to atom indices, and Unity mutes the color of every other atom in the live VDW, CPK, NewCartoon and QuickSurf renderers. VMD's representations and the trajectory snapshot are untouched, so nothing reloads: playback, frame synchronization and the XR placement are unaffected.
+`VMDHighlightController` first asks for the highlight parts with `SELECTIONS`, once per connection, then sends `SELECT <requestId> <selection>` for a part; the bridge resolves the selection on the top molecule to atom indices, and Unity mutes the color of every other atom in the live VDW, CPK, NewCartoon and QuickSurf renderers. VMD's representations and the trajectory snapshot are untouched, so nothing reloads: playback, frame synchronization and the XR placement are unaffected.
 
-- The component is added to the `VMDClient` object at runtime when the scene has none (by `VMDKeyboardController`, or by `VMDStatusPanel` in XR modes). Its **Selections** list holds bridge names or VMD selection text; **Dimming** sets how strongly other atoms are muted.
+- The component is added to the `VMDClient` object at runtime when the scene has none (by `VMDKeyboardController`, or by `VMDStatusPanel` in XR modes). The parts are the names VMD reports; with a bridge older than `SELECTIONS`, its **Selections** list (bridge names or VMD selection text) is used instead. When VMD defines no part, nothing is highlighted and the status says `No highlight parts defined in VMD`. **Dimming** sets how strongly other atoms are muted.
 - The desktop H key sends one `SELECT` per press. The highlight follows representation changes made in VMD and is cleared when the connection drops, since VMD may serve another molecule afterwards.
 - The legacy `HIGHLIGHT` bridge command, which adds a VDW representation in VMD, is unchanged; Unity no longer uses it.
 
-**Ray highlighting (`VMDRayHighlight`).** All entries of the list are resolved with one `SELECT` each when VMD connects, so switching between parts sends nothing to VMD. Atoms in no entry are ignored, and when entries overlap an atom belongs to the first. The ray picks what is drawn:
+**Ray highlighting (`VMDRayHighlight`).** All parts are resolved with one `SELECT` each when VMD connects, so switching between parts sends nothing to VMD. Atoms in no part are ignored, and when parts overlap an atom belongs to the first. The ray picks what is drawn:
 
 - QuickSurf: the point where the ray enters a surface, found by evaluating the same Gaussian density along the ray, and the atom contributing most density there.
 - VDW and CPK: the first drawn sphere the ray enters.
@@ -251,7 +252,7 @@ $env:VMD_COORDINATE_TEST_ROOT = Join-Path $env:TEMP 'VMDCoordinateTests'
 
 | Test | Covers |
 | --- | --- |
-| `_test_bridge.tcl` | Command validation, the `HELLO` handshake, port configuration, `SELECT` and named selections, frame control and clamping, the legacy `HIGHLIGHT`, TCP connection handling and state broadcasts. |
+| `_test_bridge.tcl` | Command validation, the `HELLO` handshake, port configuration, `SELECT`, `SELECTIONS` and named selections, frame control and clamping, the legacy `HIGHLIGHT`, TCP connection handling and state broadcasts. |
 | `_test_static_export.tcl` | The four drawing methods, complete-backbone NewCartoon, invalid requests, preservation of scene settings, coordinates and frame stepping. Fixtures, manifests and results go to `Unity_VR_Client/Temp/static-export-tests/`. |
 | `_test_trajectory.tcl`, `_test_cartoon.tcl` | Coordinate snapshots and NewCartoon fixtures; see [COORDINATE_PLAYBACK.md](COORDINATE_PLAYBACK.md#verification). |
 

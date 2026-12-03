@@ -12,7 +12,8 @@
 # Tests currently cover:
 # - Command handling: PING, HELLO, STATE, PLAY, PAUSE, FRAME, STEP, HIGHLIGHT, HELP, and
 #   unknown commands
-# - Selections: SELECT names, selection text and errors, define_selection
+# - Selections: SELECT names, selection text and errors, define_selection; SELECTIONS with
+#   define_selection, remove_selection, clear_selections and the order after a reload
 # - Port configuration: default port, VMD_VR_PORT override, and invalid values
 # - Frame control: valid frame seeking, stepping, boundary clamping, and invalid arguments
 # - Highlighting: adding/clearing domain representations and rejecting invalid selections
@@ -140,6 +141,20 @@ proc ::vrbridge_test::send_command {command expected_first_word} {
 }
 
 # Reduce a SELJSON reply to {requestId label indices atomCount}, or {requestId ERROR message}.
+# Reduce a SELJSON reply to SELECTIONS to {requestId names} or {requestId ERROR message}.
+proc ::vrbridge_test::names_reply {reply} {
+    if {![regexp {^SELJSON \{"requestId":"([^"]*)",(.*)\}$} $reply -> id body]} {
+        return [list BAD $reply]
+    }
+    if {[regexp {"error":"([^"]*)"} $body -> message]} {
+        return [list $id ERROR $message]
+    }
+    if {![regexp {"names":\[([^\]]*)\]} $body -> names]} {
+        return [list BAD $reply]
+    }
+    return [list $id [string map {\" {} , { }} $names]]
+}
+
 proc ::vrbridge_test::selection_reply {reply} {
     if {![regexp {^SELJSON \{"requestId":"([^"]*)",(.*)\}$} $reply -> id body]} {
         return [list BAD $reply]
@@ -332,10 +347,67 @@ source $::vrbridge_test::bridge_path
             [catch {::vrbridge::define_selection EMPTY { }}]
     } \
     -cleanup {
-        unset -nocomplain ::vrbridge::selections(MY_PAIR)
+        catch {::vrbridge::remove_selection MY_PAIR}
         ::vrbridge_test::cleanup
     } \
     -result {MY_PAIR {r8 MY_PAIR {0 1} 2} 1 1 1}
+
+::tcltest::test selections-1.1 {SELECTIONS reports the built-in names in order} \
+    -body {
+        list \
+            [::vrbridge_test::names_reply [::vrbridge::handle_command "SELECTIONS s1"]] \
+            [expr {[lsearch -exact [::vrbridge::handle_command HELP] SELECTIONS] >= 0}]
+    } \
+    -result {{s1 {N_DOMAIN C_DOMAIN LINKER}} 1}
+
+::tcltest::test selections-1.2 {define_selection appends and keeps a redefined name's place; remove_selection drops it} \
+    -body {
+        ::vrbridge::define_selection b_part {index 1}
+        ::vrbridge::define_selection a_part {index 0}
+        set added [::vrbridge_test::names_reply [::vrbridge::handle_command "SELECTIONS s2"]]
+        ::vrbridge::define_selection B_PART {index 0 1}
+        ::vrbridge::remove_selection a_part
+        list $added [::vrbridge_test::names_reply [::vrbridge::handle_command "SELECTIONS s3"]] \
+            [catch {::vrbridge::remove_selection a_part}] [catch {::vrbridge::remove_selection ALL}]
+    } \
+    -cleanup {
+        catch {::vrbridge::remove_selection A_PART}
+        catch {::vrbridge::remove_selection B_PART}
+    } \
+    -result {{s2 {N_DOMAIN C_DOMAIN LINKER B_PART A_PART}} {s3 {N_DOMAIN C_DOMAIN LINKER B_PART}} 1 1}
+
+::tcltest::test selections-1.3 {clear_selections empties the list; a reload puts the built-in names first} \
+    -setup {
+        set ::vrbridge_test::saved_selections [array get ::vrbridge::selections]
+        set ::vrbridge_test::saved_order $::vrbridge::selection_order
+    } \
+    -body {
+        set removed [::vrbridge::clear_selections]
+        set empty [::vrbridge_test::names_reply [::vrbridge::handle_command "SELECTIONS s4"]]
+        set all [info exists ::vrbridge::selections(ALL)]
+        ::vrbridge::define_selection X_PART {index 0}
+        set own [::vrbridge_test::names_reply [::vrbridge::handle_command "SELECTIONS s5"]]
+        # What sourcing the bridge again does: array set restores the built-in names, then the
+        # order is merged.
+        array set ::vrbridge::selections $::vrbridge_test::saved_selections
+        ::vrbridge::merge_selection_order
+        list $removed $empty $all $own [::vrbridge_test::names_reply [::vrbridge::handle_command "SELECTIONS s6"]]
+    } \
+    -cleanup {
+        ::vrbridge::clear_selections
+        array set ::vrbridge::selections $::vrbridge_test::saved_selections
+        set ::vrbridge::selection_order $::vrbridge_test::saved_order
+    } \
+    -result {3 {s4 {}} 1 {s5 X_PART} {s6 {N_DOMAIN C_DOMAIN LINKER X_PART}}}
+
+::tcltest::test selections-1.4 {SELECTIONS argument errors} \
+    -body {
+        list \
+            [lindex [::vrbridge::handle_command SELECTIONS] 0] \
+            [lindex [::vrbridge::handle_command "SELECTIONS bad/id"] 0] \
+            [::vrbridge_test::names_reply [::vrbridge::handle_command "SELECTIONS s7 extra"]]
+    } \
+    -result {ERROR ERROR {s7 ERROR {Usage: SELECTIONS requestId}}}
 
 ::tcltest::test port-1.1 {configured_port uses 45454 unless VMD_VR_PORT is set} \
     -setup {

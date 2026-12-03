@@ -18,11 +18,12 @@ using UnityEngine;
 //   bridge answers HELLO OK with the same version, so no other command is sent before that.
 //   A different version, or a bridge too old to know HELLO, stops the retries (retryBlocked).
 //
-// Sending: SendCommand writes one line. RequestTrajectory and RequestSelection also add a
-// request ID and wait for the reply that carries it.
+// Sending: SendCommand writes one line. RequestTrajectory, RequestSelection and
+// RequestSelectionNames also add a request ID and wait for the reply that carries it.
 //
 // Receiving: the read loop in ConnectToVMD hands every line to exactly one consumer:
-// - SELJSON, and an "Unknown command 'SELECT'" error: the pending RequestSelection calls.
+// - SELJSON, and an "Unknown command 'SELECT'" or "'SELECTIONS'" error: the pending
+//   RequestSelection and RequestSelectionNames calls.
 // - TRAJJSON, and errors that mention TRAJ_: the pending RequestTrajectory calls.
 // - SCENEJSON / SCENESTATE / SCENEERROR: StaticSceneResponseReceived (RepresentationController).
 // - COORDS: parsed into Coordinates, then CoordinatesReceived (MoleculeRenderer,
@@ -34,7 +35,7 @@ using UnityEngine;
 //
 // Users: MoleculeRenderer (FRAME 0 on each connection, coordinates), RepresentationController
 // (scene export commands), TrajectoryController (TRAJ_* requests, STEP, FRAME, status text) and
-// VMDHighlightController (SELECT).
+// VMDHighlightController (SELECTIONS, SELECT).
 public class VMDClient : MonoBehaviour
 {
     // Must equal protocol_version in vmd_vr_bridge.tcl; HELLO checks it after connecting.
@@ -158,8 +159,9 @@ public class VMDClient : MonoBehaviour
         {
             if (line.StartsWith("SELJSON {\"requestId\":\"" + id + "\"", StringComparison.Ordinal))
                 completion.TrySetResult(line.Substring(8));
-            // The read loop forwards only the "Unknown command 'SELECT'" error to this event.
-            else if (line.StartsWith("ERROR ", StringComparison.Ordinal))
+            // The read loop forwards only the "Unknown command 'SELECT'" and "'SELECTIONS'" errors
+            // to this event; the latter belongs to RequestSelectionNames.
+            else if (line.StartsWith("ERROR ", StringComparison.Ordinal) && line.Contains("'SELECT'"))
                 completion.TrySetException(new NotSupportedException("This VMD bridge has no SELECT; source the updated start_vr.tcl."));
         }
         SelectionResponseReceived += Receive;
@@ -187,6 +189,47 @@ public class VMDClient : MonoBehaviour
         {
             SelectionResponseReceived -= Receive;
             // As in RequestTrajectory: mark a stored error as observed.
+            if (completion.Task.IsFaulted) _ = completion.Task.Exception;
+        }
+    }
+
+    // Ask the bridge which selection names are defined (SELECTIONS), in the order VMD lists them,
+    // so the highlight parts come from VMD instead of a list built into the player. Called by
+    // VMDHighlightController. Waits and throws like RequestSelection; throws NotSupportedException
+    // for a bridge older than SELECTIONS. The returned array is never null and may be empty.
+    public async Task<string[]> RequestSelectionNames(CancellationToken token)
+    {
+        string id = Guid.NewGuid().ToString("N");
+        var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Receive(string line)
+        {
+            if (line.StartsWith("SELJSON {\"requestId\":\"" + id + "\"", StringComparison.Ordinal))
+                completion.TrySetResult(line.Substring(8));
+            else if (line.StartsWith("ERROR ", StringComparison.Ordinal) && line.Contains("'SELECTIONS'"))
+                completion.TrySetException(new NotSupportedException("This VMD bridge has no SELECTIONS."));
+        }
+        SelectionResponseReceived += Receive;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (!SendCommand("SELECTIONS " + id)) throw new IOException("VMD is not connected.");
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (!completion.Task.IsCompleted)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!IsConnected) throw new IOException("VMD disconnected.");
+                if (timer.Elapsed.TotalSeconds > 15) throw new TimeoutException("VMD selection names request timed out.");
+                await Task.WhenAny(completion.Task, Task.Delay(50, token));
+            }
+            string json = await completion.Task;
+            var reply = JsonUtility.FromJson<VMDSelectionNamesReply>(json);
+            if (reply == null) throw new FormatException("Empty selection names reply.");
+            if (!string.IsNullOrEmpty(reply.error)) throw new InvalidOperationException(reply.error);
+            return reply.names ?? Array.Empty<string>();
+        }
+        finally
+        {
+            SelectionResponseReceived -= Receive;
             if (completion.Task.IsFaulted) _ = completion.Task.Exception;
         }
     }
@@ -300,10 +343,12 @@ public class VMDClient : MonoBehaviour
                         continue;
                     }
 
-                    // A bridge older than SELECT answers "Unknown command 'SELECT'". That error goes
-                    // to the selection requests, which then fail at once instead of timing out.
+                    // A bridge older than SELECT or SELECTIONS answers "Unknown command 'SELECT'" or
+                    // "'SELECTIONS'". That error goes to the selection requests, which then fail at
+                    // once instead of timing out.
                     if (response.StartsWith("SELJSON ", StringComparison.Ordinal) ||
-                        (response.StartsWith("ERROR ", StringComparison.Ordinal) && response.Contains("'SELECT'")))
+                        (response.StartsWith("ERROR ", StringComparison.Ordinal) &&
+                         (response.Contains("'SELECT'") || response.Contains("'SELECTIONS'"))))
                     {
                         SelectionResponseReceived?.Invoke(response);
                         continue;

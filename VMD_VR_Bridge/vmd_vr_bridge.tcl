@@ -14,8 +14,8 @@
 # again (start_vr.tcl does).
 #
 # This file implements the server, the STATE broadcast and the commands PING, HELLO, STATE,
-# PLAY, PAUSE, TOGGLE, FRAME, STEP, HIGHLIGHT, SELECT, GET_COORDS and HELP. The files sourced
-# at the end implement the others:
+# PLAY, PAUSE, TOGGLE, FRAME, STEP, HIGHLIGHT, SELECT, SELECTIONS, GET_COORDS and HELP. The
+# files sourced at the end implement the others:
 #   static_scene.tcl  GET_SCENE_STATE, EXPORT_SCENE, SET_REPRESENTATION, RELEASE_SCENE
 #   trajectory.tcl    TRAJ_OPEN, TRAJ_READ, TRAJ_CHECK, TRAJ_SYNC, TRAJ_STYLE
 #                     (it sources cartoon.tcl and quicksurf.tcl)
@@ -50,6 +50,9 @@ namespace eval vrbridge {
     # Array that maps a selection name (upper case) to VMD selection text, for SELECT and
     # HIGHLIGHT. ::vrbridge::define_selection adds entries.
     variable selections
+    # The names of 'selections' except ALL, in the order SELECTIONS reports them to the client
+    # (the order the H key cycles through). Kept by merge_selection_order below.
+    variable selection_order
 
     # EXAMPLE values: N_DOMAIN, C_DOMAIN and LINKER are the MutLalpha domains of the bundled
     # sample, as hard-coded resid ranges for this dataset; they do not identify domains in
@@ -57,8 +60,9 @@ namespace eval vrbridge {
     # index. These expressions have no chain/segname filter, so repeated residue IDs across
     # chains can select extra atoms. Unadapted ranges may select incorrect atoms or nothing.
     # For your own structure, replace them with your own selections: per session with
-    # ::vrbridge::define_selection after sourcing start_vr.tcl (no Unity rebuild needed), or
-    # permanently by editing the ranges below. See "Changing what is highlighted" in README.md.
+    # ::vrbridge::clear_selections and ::vrbridge::define_selection after sourcing start_vr.tcl
+    # (no Unity rebuild needed; the viewer asks for the names with SELECTIONS), or permanently by
+    # editing the ranges below. See "Changing what is highlighted" in README.md.
     # ALL clears the HIGHLIGHT representation.
     array set selections {
         N_DOMAIN {resid 1 to 315 or resid 533 to 848}
@@ -291,10 +295,12 @@ proc ::vrbridge::highlight {label} {
 # Add or replace a named selection for SELECT and HIGHLIGHT, e.g. for another protein's domains:
 #   ::vrbridge::define_selection MY_DOMAIN {chain A and resid 10 to 120}
 # Names are case-insensitive letters, digits and underscores; ALL is reserved.
+# A new name goes to the end of the list that SELECTIONS reports; a redefined name keeps its place.
 # Definitions survive reloading the bridge, unless they redefine a built-in name.
 # Returns the name in upper case. Meant to be called from VMD's Tk Console.
 proc ::vrbridge::define_selection {name selection} {
     variable selections
+    variable selection_order
     set name [string toupper $name]
     if {![regexp {^[A-Z0-9_]{1,64}$} $name]} {
         error "Selection names use letters, digits and underscores"
@@ -306,7 +312,102 @@ proc ::vrbridge::define_selection {name selection} {
         error "Empty selection"
     }
     set selections($name) $selection
+    if {[lsearch -exact $selection_order $name] < 0} {
+        lappend selection_order $name
+    }
     return $name
+}
+
+# Remove one named selection, e.g. an example name that does not fit your molecule:
+#   ::vrbridge::remove_selection LINKER
+# Returns the name in upper case; unknown names and ALL raise an error.
+proc ::vrbridge::remove_selection {name} {
+    variable selections
+    variable selection_order
+    set name [string toupper $name]
+    if {$name eq "ALL"} {
+        error "ALL is reserved"
+    }
+    if {![info exists selections($name)]} {
+        error "Unknown selection '$name'"
+    }
+    unset selections($name)
+    set selection_order [lsearch -all -inline -not -exact $selection_order $name]
+    return $name
+}
+
+# Remove every named selection (ALL stays), so that only the names defined afterwards are
+# highlighted. For another molecule, run it before your own define_selection lines:
+#   ::vrbridge::clear_selections
+#   ::vrbridge::define_selection A {chain A}
+# Sourcing start_vr.tcl again restores the built-in example names.
+# Returns the number of names removed.
+proc ::vrbridge::clear_selections {} {
+    variable selections
+    variable selection_order
+    set removed 0
+    foreach name [array names selections] {
+        if {$name ne "ALL"} {
+            unset selections($name)
+            incr removed
+        }
+    }
+    set selection_order {}
+    return $removed
+}
+
+# The defined selection names except ALL, in SELECTIONS order. Names removed from the array by
+# other means are skipped.
+proc ::vrbridge::selection_names {} {
+    variable selections
+    set names {}
+    foreach name $::vrbridge::selection_order {
+        if {$name ne "ALL" && [info exists selections($name)]} {
+            lappend names $name
+        }
+    }
+    return $names
+}
+
+# Rebuild selection_order when this file is sourced: the built-in example names first (array set
+# above has just restored them), then the names defined earlier in this VMD session, in their
+# order. A bridge loaded before selection_order existed leaves only the array; its other names
+# follow in alphabetical order.
+proc ::vrbridge::merge_selection_order {} {
+    variable selections
+    variable selection_order
+    set builtin {N_DOMAIN C_DOMAIN LINKER}
+    if {![info exists selection_order]} {
+        set selection_order {}
+    }
+    set merged $builtin
+    foreach name [concat $selection_order [lsort [array names selections]]] {
+        if {$name ne "ALL" && [info exists selections($name)] && [lsearch -exact $merged $name] < 0} {
+            lappend merged $name
+        }
+    }
+    set selection_order $merged
+}
+::vrbridge::merge_selection_order
+
+# SELECTIONS <requestId>
+# Report the defined selection names, so the client knows which parts to highlight without a
+# list built into it. Reply: SELJSON {"requestId":...,"ok":true,"names":[...]} in the order of
+# selection_names; an empty list when none are defined. An invalid request ID raises an error,
+# which handle_command returns as a plain ERROR line.
+proc ::vrbridge::selections_command {words} {
+    set id [lindex $words 0]
+    ::vrbridge::scene_request_id $id
+    if {[llength $words] != 1} {
+        set data "\"error\":[::vrbridge::scene_json_string {Usage: SELECTIONS requestId}]"
+    } else {
+        set quoted {}
+        foreach name [::vrbridge::selection_names] {
+            lappend quoted [::vrbridge::scene_json_string $name]
+        }
+        set data [format {"ok":true,"names":[%s]} [join $quoted ,]]
+    }
+    return "SELJSON [format {{"requestId":%s,%s}} [::vrbridge::scene_json_string $id] $data]"
 }
 
 # SELECT <requestId> <name | VMD selection text>
@@ -432,6 +533,9 @@ proc ::vrbridge::handle_command {line {channel ""}} {
             SELECT {
                 set result [::vrbridge::select_command $args]
             }
+            SELECTIONS {
+                set result [::vrbridge::selections_command $args]
+            }
             GET_COORDS {
                 # Reply: COORDS and one list of x y z triples, for every atom of the top
                 # molecule at its current frame.
@@ -443,7 +547,7 @@ proc ::vrbridge::handle_command {line {channel ""}} {
                 set result [list COORDS $coord_list]
             }
             HELP {
-                set result [list COMMANDS PING HELLO STATE PLAY PAUSE TOGGLE FRAME STEP HIGHLIGHT SELECT GET_COORDS GET_SCENE_STATE EXPORT_SCENE SET_REPRESENTATION RELEASE_SCENE TRAJ_OPEN TRAJ_READ TRAJ_CHECK TRAJ_SYNC TRAJ_STYLE HELP]
+                set result [list COMMANDS PING HELLO STATE PLAY PAUSE TOGGLE FRAME STEP HIGHLIGHT SELECT SELECTIONS GET_COORDS GET_SCENE_STATE EXPORT_SCENE SET_REPRESENTATION RELEASE_SCENE TRAJ_OPEN TRAJ_READ TRAJ_CHECK TRAJ_SYNC TRAJ_STYLE HELP]
             }
             GET_SCENE_STATE {
                 set result [::vrbridge::scene_state]

@@ -214,7 +214,7 @@ source start_vr.tcl
 
 Wait for `VMD-VR bridge listening on localhost:45454`. `start_vr.tcl` hides the top molecule's Lines reps and shows its NewCartoon reps; nothing else changes. If you change the scene later, you do not need to source it again: Unity reloads the scene by itself.
 
-**Your own highlight parts (optional).** The highlight parts `N_DOMAIN`, `C_DOMAIN` and `LINKER` are examples: residue ranges of the bundled MutLα sample. For your own molecule, replace them with your own VMD selections now, before Step 4. See [Changing what is highlighted](#changing-what-is-highlighted).
+**Your own highlight parts (optional).** The highlight parts `N_DOMAIN`, `C_DOMAIN` and `LINKER` are examples: residue ranges of the bundled MutLα sample. For your own molecule, define your own parts now, before Step 4, with any names and number of parts. See [Changing what is highlighted](#changing-what-is-highlighted).
 
 #### Step 4. Start the viewer
 
@@ -261,7 +261,7 @@ Focus the Game view (or the player window):
 | Right or middle mouse drag | Pan. |
 | Mouse wheel | Zoom. |
 | F | Fit the whole visible molecule. |
-| H | Highlight the next part: `N_DOMAIN` → `C_DOMAIN` → `LINKER` → off. These are the MutLα sample's example parts; see [Changing what is highlighted](#changing-what-is-highlighted). |
+| H | Highlight the next part defined in VMD, then off. For the MutLα sample: `N_DOMAIN` → `C_DOMAIN` → `LINKER` → off; see [Changing what is highlighted](#changing-what-is-highlighted). |
 
 The Game view also has Play/Pause, Previous, Next and **Speed** buttons. In Simulator mode the XR Interaction Simulator also reads Space, the arrow keys, digits, P and H, so only Enter / Numpad Enter (toggle Play/Pause) and , / . (previous / next frame) work there.
 
@@ -317,36 +317,24 @@ How the ray picks atoms is described in [docs/DEVELOPER.md](docs/DEVELOPER.md#hi
 
 #### Changing what is highlighted
 
-The default parts are examples. `N_DOMAIN`, `C_DOMAIN` and `LINKER` are defined in the bridge (`selections` in [`VMD_VR_Bridge/vmd_vr_bridge.tcl`](VMD_VR_Bridge/vmd_vr_bridge.tcl)) as residue ranges of the bundled MutLα sample, without a chain or segment filter. They do not detect domains: on another structure they select the wrong atoms or none, and the status line then shows, for example, `Highlight N_DOMAIN: no atoms selected`. Replace them with your own parts in one of two ways.
+The highlight parts are the names defined in the VMD bridge; the viewer asks VMD for them each time it connects. The default parts `N_DOMAIN`, `C_DOMAIN` and `LINKER` are examples: residue ranges of the bundled MutLα sample, without a chain or segment filter. They do not detect domains: on another structure they select the wrong atoms or none, and the status line then shows, for example, `Highlight N_DOMAIN: no atoms selected`.
 
-**A. Redefine the three names (no rebuild).** This works in the Unity Editor, a built player and a lab bundle. In VMD's Tk Console, after `source start_vr.tcl` and before starting the viewer, run one line per name. The selection text in braces is an example; replace it with any VMD selection for your molecule:
+For your own molecule, in VMD's Tk Console, after `source start_vr.tcl` and before starting the viewer, remove the examples and define your own parts, one line per part. The names and the selection text in braces are examples; use any names and any VMD selections for your molecule:
 
 ```tcl
-::vrbridge::define_selection N_DOMAIN {chain A}
-::vrbridge::define_selection C_DOMAIN {chain B}
-::vrbridge::define_selection LINKER {resname ATP}
+::vrbridge::clear_selections
+::vrbridge::define_selection CHAIN_A {chain A}
+::vrbridge::define_selection CHAIN_B {chain B}
+::vrbridge::define_selection LIGAND {resname ATP}
 ```
 
-- Keep the names `N_DOMAIN`, `C_DOMAIN` and `LINKER`: a built player only asks for these three. They are labels only, so each may hold any part. For fewer than three parts, give the unused names `{none}`.
+- The H key and the ray use the parts in the order you define them. Redefining a name changes its selection and keeps its place; `::vrbridge::remove_selection LIGAND` removes one part.
+- Names are case-insensitive letters, digits and underscores; `ALL` is reserved.
 - Check a selection in VMD first: `[atomselect top {chain A}] num` prints how many atoms it selects.
-- Ray highlighting resolves the names once per connection. If the viewer was already running, close it and start it again. The desktop H key asks VMD each time.
-- Sourcing `start_vr.tcl` again restores the sample ranges of the three names. To avoid retyping, keep the lines in a file of your own, for example `my_highlight.tcl`, and source it right after `start_vr.tcl` each time.
-- To change the defaults for every session of your copy, edit the `selections` array in `VMD_VR_Bridge/vmd_vr_bridge.tcl` instead.
-
-**B. Use your own names or another number of parts (needs Unity and a new build).**
-
-1. In Unity Hub, open the `Unity_VR_Client` project, then `Assets/Scenes/SampleScene.unity`.
-2. In the Hierarchy, select **VMDManager** (the object with `VMDClient`) and choose **Add Component → VMD Highlight Controller**. Without this the component is only added at runtime, with the default list.
-3. Edit **Selections**, in the order H cycles through them. An entry is either a name defined in the bridge or VMD selection text such as `chain A and resid 100 to 200` (an example), which needs no bridge definition. Selection text is fixed in the build, so it suits only the structure it was written for; names keep the build reusable for other molecules. **Dimming** sets how strongly the other atoms are muted.
-4. Save the scene. Play mode in the Editor uses the new list at once; a built player needs `vr build`, and a lab bundle `vr deploy`.
-
-Define each new name in VMD after `source start_vr.tcl`, as in A. `MY_DOMAIN` and the selection text are examples:
-
-```tcl
-::vrbridge::define_selection MY_DOMAIN {chain A and resid 10 to 120}
-```
-
-Names are case-insensitive letters, digits and underscores; `ALL` is reserved. Names you add survive sourcing `start_vr.tcl` again; redefinitions of `N_DOMAIN`, `C_DOMAIN` and `LINKER` do not. With a bridge older than `SELECT`, highlighting reports that the bridge must be reloaded and everything else keeps working.
+- The viewer reads the parts when it connects. If it was already running, close it and start it again.
+- Sourcing `start_vr.tcl` again restores the three example names and keeps yours after them. To avoid retyping, keep the lines in a file of your own, for example `my_highlight.tcl`, and source it right after `start_vr.tcl` each time.
+- To change the defaults for every session of your copy, edit the `selections` array in `VMD_VR_Bridge/vmd_vr_bridge.tcl`.
+- With no part defined, nothing is highlighted and the status line says `No highlight parts defined in VMD`. A viewer built before this change only asks for `N_DOMAIN`, `C_DOMAIN` and `LINKER`; with such a build, redefine those three names instead.
 
 ### Build, run, deploy
 

@@ -16,17 +16,31 @@ using UnityEngine;
     public int[] indices;
 }
 
+// JSON payload of the bridge's SELJSON reply to SELECTIONS (see VMDClient.RequestSelectionNames).
+// - error: set instead of 'names' when the request was malformed.
+// - names: the defined selection names in upper case, in VMD's order; empty when none are defined.
+[Serializable] public sealed class VMDSelectionNamesReply
+{
+    public string requestId, error;
+    public bool ok;
+    public string[] names;
+}
+
 // Highlights a VMD selection without changing VMD: the bridge resolves it to atom indices (SELECT),
 // and the live renderers (VDW/CPK, NewCartoon, QuickSurf) mute every other atom's color.
 // VMD's representations and the trajectory snapshot stay untouched, so nothing reloads, and
 // playback, frame sync and XR placement are unaffected. Clearing restores VMD's exact colors.
 // The VMD mesh route (other drawing methods) is not highlighted.
 //
+// Parts: the selections that Cycle steps through and the ray picks from are the names VMD defines
+// (SELECTIONS, asked once per connection), so another molecule needs no new build. A bridge older
+// than SELECTIONS gets the 'selections' list below instead.
+//
 // Callers:
 // - Cycle: the H key (VMDKeyboardController). It adds this component at runtime when the scene
 //   has none; VMDStatusPanel does the same in XR modes.
 // - PrepareStructures, StructureOf, ShowStructure, ActiveStructure: VMDRayHighlight, which in
-//   XR modes highlights the entry of 'selections' that the right controller's ray points at.
+//   XR modes highlights the part that the right controller's ray points at.
 // - Status: shown on the XR status panel.
 // - IsSelected and Dim: the three live renderers, VMDCoordinateScene, VMDCartoonScene and
 //   VMDQuickSurfScene, when they recolor their atoms in SetHighlight.
@@ -35,10 +49,9 @@ public class VMDHighlightController : MonoBehaviour
     // Both are found in the scene when left empty (Awake).
     [SerializeField] private VMDClient client;
     [SerializeField] private MoleculeRenderer molecule;
-    // The defaults are the bridge's example names for the MutLalpha sample. Players built with this
-    // list highlight whatever VMD defines under these names, so redefining them in VMD is enough
-    // for another molecule; see "Changing what is highlighted" in README.md.
-    [Tooltip("Bridge selection names (see ::vrbridge::define_selection) or VMD selection text, in Cycle order.")]
+    // Used only with a bridge older than SELECTIONS; otherwise the parts are the names VMD defines.
+    // The defaults are the bridge's example names for the MutLalpha sample.
+    [Tooltip("Fallback for a VMD bridge without SELECTIONS: bridge selection names or VMD selection text, in Cycle order.")]
     [SerializeField] private string[] selections = { "N_DOMAIN", "C_DOMAIN", "LINKER" };
     [Tooltip("How strongly atoms outside the selection are muted: 0 unchanged, 1 dark gray.")]
     [SerializeField, Range(0f, 1f)] private float dimming = 0.75f;
@@ -48,7 +61,7 @@ public class VMDHighlightController : MonoBehaviour
     private bool[] mask;
     // Status text of the active highlight, kept so that Apply can rebuild Status from it.
     private string summary = "";
-    // cycleIndex: entry of 'selections' that Cycle chose last, -1 when off.
+    // cycleIndex: part that Cycle chose last, -1 when off.
     // request: incremented by every Highlight and Clear, so the reply to an older request is
     // dropped when it arrives.
     private int cycleIndex = -1, request;
@@ -62,7 +75,7 @@ public class VMDHighlightController : MonoBehaviour
     private VMDCartoonScene cartoonScene;
     private VMDQuickSurfScene quickSurfScene;
 
-    // Structures for ray highlighting: every entry of 'selections', resolved once per connection,
+    // Structures for ray highlighting: every part (see Parts), resolved once per connection,
     // so pointing at another one switches the highlight without a bridge request.
     // structureOfAtom: per atom index, the entry that contains the atom (the first one when
     // entries overlap), -1 for none. structureAtoms: the atoms that belong to some entry.
@@ -73,14 +86,18 @@ public class VMDHighlightController : MonoBehaviour
     private string[] structureLabels;
     // A resolve is running; or it failed and is not retried until the connection drops.
     private bool resolving, resolveFailed;
+    // The highlight parts for this connection (see Parts); null until asked, and again after
+    // DropStructures.
+    private string[] parts;
+    // Status when VMD defines no highlight part.
+    private const string NoPartsStatus = "No highlight parts defined in VMD";
     // Incremented by DropStructures, so a resolve that is still running discards its result.
     private int resolveVersion;
 
     // The highlighted selection ("" when off) and one status line; VMDStatusPanel shows Status.
     public string Active { get; private set; } = "";
     public string Status { get; private set; } = "";
-    // Entry of 'selections' shown by ShowStructure, -1 when the highlight came from Cycle or
-    // Highlight, or is off.
+    // Part shown by ShowStructure, -1 when the highlight came from Cycle or Highlight, or is off.
     public int ActiveStructure { get; private set; } = -1;
 
     // A null selection means no highlight, so every atom keeps its color.
@@ -117,17 +134,67 @@ public class VMDHighlightController : MonoBehaviour
         Clear();
     }
 
-    // Highlight the next entry of 'selections'; after the last one, turn the highlight off.
-    public void Cycle()
+    // Highlight the next part (see Parts); after the last one, turn the highlight off.
+    public async void Cycle()
     {
-        int next = cycleIndex + 1 < selections.Length ? cycleIndex + 1 : -1;
+        if (client == null || !client.IsConnected || lifetime == null)
+        {
+            Status = "Highlight needs a VMD connection";
+            return;
+        }
+        string[] list;
+        try
+        {
+            list = await Parts();
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception error)
+        {
+            Status = "Highlight failed: " + error.Message;
+            Debug.LogWarning($"[VMDHighlightController] {Status}", this);
+            return;
+        }
+        if (list.Length == 0)
+        {
+            Clear();
+            Status = NoPartsStatus;
+            return;
+        }
+        int next = cycleIndex + 1 < list.Length ? cycleIndex + 1 : -1;
         if (next < 0)
         {
             Clear();
             return;
         }
         cycleIndex = next;
-        Highlight(selections[next]);
+        Highlight(list[next]);
+    }
+
+    // The highlight parts for this connection: the names VMD defines (SELECTIONS), asked once and
+    // kept until DropStructures; for a bridge without SELECTIONS, the 'selections' list. May be
+    // empty. Throws when VMD cannot be asked (disconnected, timeout).
+    private async System.Threading.Tasks.Task<string[]> Parts()
+    {
+        if (parts != null)
+            return parts;
+        int version = resolveVersion;
+        string[] names;
+        try
+        {
+            names = await client.RequestSelectionNames(lifetime.Token);
+            Debug.Log(names.Length > 0
+                ? $"[VMDHighlightController] Highlight parts from VMD: {string.Join(", ", names)}."
+                : $"[VMDHighlightController] {NoPartsStatus}.", this);
+        }
+        catch (NotSupportedException)
+        {
+            names = (string[])selections.Clone();
+            Debug.Log($"[VMDHighlightController] The VMD bridge has no SELECTIONS; using the built-in parts: {string.Join(", ", names)}.", this);
+        }
+        // DropStructures ran while waiting: the answer may belong to another molecule or bridge.
+        if (version == resolveVersion)
+            parts = names;
+        return names;
     }
 
     // Restore VMD's colors and restart Cycle from the first selection. Also discards the reply
@@ -187,7 +254,7 @@ public class VMDHighlightController : MonoBehaviour
         }
     }
 
-    // The atoms that belong to an entry of 'selections', for a molecule of 'atomCount' atoms; null
+    // The atoms that belong to a part, for a molecule of 'atomCount' atoms; null
     // until the entries are resolved. Starts resolving them when needed, and again when the atom
     // count no longer matches (another molecule). Cheap enough to call every frame.
     public int[] PrepareStructures(int atomCount)
@@ -199,11 +266,11 @@ public class VMDHighlightController : MonoBehaviour
         return structureAtoms;
     }
 
-    // Entry of 'selections' that contains 'atom', -1 for none or before the entries are resolved.
+    // Part that contains 'atom', -1 for none or before the entries are resolved.
     public int StructureOf(int atom) =>
         structureOfAtom != null && atom >= 0 && atom < structureOfAtom.Length ? structureOfAtom[atom] : -1;
 
-    // Highlight entry 'index' of 'selections' from the resolved structures, without a bridge
+    // Highlight part 'index' from the resolved structures, without a bridge
     // request; an invalid index restores VMD's colors. Also discards a pending Highlight reply.
     public void ShowStructure(int index)
     {
@@ -223,23 +290,32 @@ public class VMDHighlightController : MonoBehaviour
         Apply();
     }
 
-    // Ask the bridge for every entry of 'selections' in turn and build the structure tables. On
-    // failure, Status says why and the entries are not requested again until the connection
-    // drops, so a bridge without SELECT is not asked every frame.
+    // Ask the bridge for every part (see Parts) in turn and build the structure tables. On
+    // failure, or when VMD defines no part, Status says why and nothing is requested again until
+    // the connection drops, so the bridge is not asked every frame.
     private async void ResolveStructures()
     {
         int version = ++resolveVersion;
         resolving = true;
         try
         {
-            int count = selections.Length;
+            string[] list = await Parts();
+            if (version != resolveVersion)
+                return;
+            int count = list.Length;
+            if (count == 0)
+            {
+                resolveFailed = true;
+                Status = NoPartsStatus;
+                return;
+            }
             var masks = new bool[count][];
             var labels = new string[count];
             var sizes = new int[count];
             int[] owner = null;
             for (int i = 0; i < count; i++)
             {
-                VMDSelectionReply reply = await client.RequestSelection(selections[i], lifetime.Token);
+                VMDSelectionReply reply = await client.RequestSelection(list[i], lifetime.Token);
                 if (version != resolveVersion)
                     return;
                 if (owner == null)
@@ -257,7 +333,7 @@ public class VMDHighlightController : MonoBehaviour
                     sizes[i]++;
                     if (owner[atom] < 0) owner[atom] = i;
                 }
-                labels[i] = string.IsNullOrEmpty(reply.label) ? selections[i].Trim() : reply.label;
+                labels[i] = string.IsNullOrEmpty(reply.label) ? list[i].Trim() : reply.label;
             }
             if (owner == null)
                 return;
@@ -292,6 +368,7 @@ public class VMDHighlightController : MonoBehaviour
     {
         resolveVersion++;
         resolving = resolveFailed = false;
+        parts = null;
         structureOfAtom = structureAtoms = structureSizes = null;
         structureMasks = null;
         structureLabels = null;
