@@ -186,7 +186,7 @@ source animation/render.tcl
 
 #### Step 2. Adapt the scene for VR (only if needed)
 
-Unity draws a scene itself (`[Unity live]`: smooth playback, ray highlighting, drawing-method switching) only when every visible rep uses VDW, CPK, Licorice, Bonds, NewCartoon or QuickSurf with a supported coloring (ColorID, Name, Type, Element, ResName, ResType, ResID, Chain, SegName, Molecule, Backbone, Beta, Occupancy, Mass, Charge, Index and Fragment; NewCartoon also Structure) and an opaque material. `animation/render.tcl` already qualifies, so the sample skips this step. For any other scene, check first:
+Unity draws a scene itself (`[Unity live]`: smooth playback, ray highlighting, drawing-method switching) only when every visible rep uses VDW, CPK, Licorice, Bonds, Lines, Points, NewCartoon or QuickSurf with a supported coloring (ColorID, Name, Type, Element, ResName, ResType, ResID, Chain, SegName, Molecule, Backbone, Beta, Occupancy, Mass, Charge, Index and Fragment; NewCartoon also Structure) and an opaque material. `animation/render.tcl` already qualifies, so the sample skips this step. For any other scene, check first:
 
 ```tcl
 source animation/vr_prepare.tcl
@@ -194,7 +194,9 @@ vr_prepare -check     ;# prints what would change; changes nothing
 vr_prepare            ;# converts the visible reps in place
 ```
 
-`vr_prepare` turns Lines into thin CPK, Points into small VDW spheres, Tube, Cartoon and Ribbons into NewCartoon, and Surf or MSMS into QuickSurf. It hides water, other molecules and drawing methods Unity cannot draw (for example HBonds or Isosurface), and prints every change. A scene that already qualifies is left unchanged. The result looks close to, not identical to, VMD. Run it **before** Step 3: `start_vr.tcl` hides Lines reps, and `vr_prepare` leaves hidden reps alone. Options are listed at the top of [`animation/vr_prepare.tcl`](animation/vr_prepare.tcl).
+`vr_prepare` turns DynamicBonds into thin CPK, Dotted and Solvent into small VDW spheres, Tube, Cartoon and Ribbons into NewCartoon, and Surf or MSMS into QuickSurf. It hides water, other molecules and drawing methods Unity cannot draw (for example HBonds or Isosurface), and prints every change. A scene that already qualifies is left unchanged. The result looks close to, not identical to, VMD. Options are listed at the top of [`animation/vr_prepare.tcl`](animation/vr_prepare.tcl).
+
+Lines and Points are sized in screen pixels in VMD, so the headset gives them fixed sizes: a Lines width *w* draws bonds of radius 0.1·*w* Å (and atoms without a bond as small dots), a Points size *s* draws discs of radius 0.3·*s* Å, and neither gets thinner on screen than 1.5 pixels. Every drawn atom's coordinates are sent to Unity each frame, so `vr_prepare` hides Lines and Points reps of more than 60,000 atoms and, by default, all water (`-water spheres` keeps it).
 
 If `vr_prepare` reports a QuickSurf rep that is too large, or a large or sparse system later looks blocky (the status line says the QuickSurf grid was coarsened), split it:
 
@@ -212,7 +214,7 @@ The default keeps VMD's bonded fragments together, which suits all-atom models. 
 source start_vr.tcl
 ```
 
-Wait for `VMD-VR bridge listening on localhost:45454`. `start_vr.tcl` hides the top molecule's Lines reps and shows its NewCartoon reps; nothing else changes. If you change the scene later, you do not need to source it again: Unity reloads the scene by itself.
+Wait for `VMD-VR bridge listening on localhost:45454`. `start_vr.tcl` hides the top molecule's Lines rep of every atom (VMD's default rep after loading) and shows its NewCartoon reps; nothing else changes. If you change the scene later, you do not need to source it again: Unity reloads the scene by itself.
 
 **Your own highlight parts (optional).** The highlight parts `N_DOMAIN`, `C_DOMAIN` and `LINKER` are examples: residue ranges of the bundled MutLα sample. For your own molecule, define your own parts now, before Step 4, with any names and number of parts. See [Changing what is highlighted](#changing-what-is-highlighted).
 
@@ -234,6 +236,10 @@ VMD and the viewer can start in either order; the viewer retries every 2 s. Star
 | `[VMD mesh]` | Some visible rep cannot be drawn by Unity, so VMD exports static meshes. A PC without live QuickSurf support also shows this. | Run Step 2 (`vr_prepare -check`). |
 | `[Offline]` | The viewer cannot reach the bridge. | Check that VMD is still running, then `source start_vr.tcl` again. The viewer reconnects by itself. |
 | QuickSurf grid coarsened | A QuickSurf rep spans too large a box. | Run `split_large_reps` (Step 2). |
+
+#### Changing the scene while viewing
+
+Changes made in VMD reach the viewer by themselves, within about a second: drawing method, coloring method and selection in **Graphics → Representations** (including the color scale data range on its **Trajectory** tab), and color definitions and the color scale in **Graphics → Colors**. Choosing a method the viewer cannot draw (for example Surf, or a transparent material) switches it to `[VMD mesh]` until you change it back. The highlight parts are read when the viewer connects; restart the viewer after changing them.
 
 #### Back to movie-making in the same VMD session
 
@@ -283,6 +289,8 @@ The Game view also has Play/Pause, Previous, Next and **Speed** buttons. In Simu
 
 The ray only points; the face buttons and thumbsticks work wherever it points.
 
+**Placement.** After you put on the headset, the molecule appears in front of you once you look ahead and hold your head still for a moment (at most 20 s). Until you first move it, it comes back in front by itself if it ends up out of view, and the next person to put on the headset gets it in front of them; see Left thumbstick click above.
+
 **Status panel.** A 38 × 17 cm panel stays in the room, ahead and to the left of where you looked when it was placed; Recenter brings it back into view. It has Play/Pause, Previous, Next and **Speed** buttons, the two status lines, a **Pointing: On/Off** button for ray highlighting with its own status line, and the controller bindings. To move it, grab the bar on top (Index: trigger, others: grip). Buttons work only while VMD is connected.
 
 #### XR Interaction Simulator (Editor, no headset)
@@ -310,7 +318,7 @@ A highlight mutes the color of every atom outside one part of the molecule; the 
 
 - **Desktop:** H cycles through the parts, then off.
 - **Headset and Simulator:** point the right ray at a part to highlight it; point away and it clears after about 0.25 s. The panel's **Pointing: On/Off** button switches this on and off. In Headset mode, H on the PC keyboard still cycles.
-- Only the live VDW, CPK, Licorice, Bonds, NewCartoon and QuickSurf renderers (`[Unity live]`) are highlighted, not the `[VMD mesh]` route.
+- Only the live VDW, CPK, Licorice, Bonds, Lines, Points, NewCartoon and QuickSurf renderers (`[Unity live]`) are highlighted, not the `[VMD mesh]` route.
 - The highlight follows rep changes made in VMD and is cleared when the connection to VMD drops.
 
 How the ray picks atoms is described in [docs/DEVELOPER.md](docs/DEVELOPER.md#highlighting).
@@ -375,8 +383,9 @@ The launchers start the Multi-pass player, because the Single Pass Instanced pla
 ### Known limitations
 
 - VMD and the viewer must run on the same PC; a headset works only as a PC VR display of that PC.
-- `[Unity live]` needs one visible top molecule whose reps all use VDW, CPK, Licorice, Bonds, protein NewCartoon or QuickSurf with a supported coloring, a fixed selection and an opaque material. Anything else uses the `[VMD mesh]` route, whose playback deforms exported meshes approximately and which is not highlighted.
-- The viewer's lighting and transparency may differ from VMD's.
+- `[Unity live]` needs one visible top molecule whose reps all use VDW, CPK, Licorice, Bonds, Lines, Points, protein NewCartoon or QuickSurf with a supported coloring, a fixed selection and an opaque material. Anything else uses the `[VMD mesh]` route, whose playback deforms exported meshes approximately and which is not highlighted.
+- The viewer has its own fixed lighting: VMD materials do not change its look, except that a transparent material sends the scene to `[VMD mesh]`.
+- Every drawn atom's coordinates are sent each frame as text, so reps of more than about 60,000 atoms, such as all the water of a membrane system, play slowly.
 - Air Link and the Steam Link app are untested with the Quest; see [docs/LAB_SETUP.md](docs/LAB_SETUP.md).
 
 The full list, with memory and file limits, is in [docs/DEVELOPER.md](docs/DEVELOPER.md#current-behavior-and-limitations).

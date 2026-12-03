@@ -4,16 +4,15 @@
 # WHY IT CAN BE NEEDED
 #   Unity draws a scene itself ("Unity live": smooth playback, ray highlighting, B to switch the
 #   drawing method) only when every visible rep of the top molecule uses VDW, CPK, Licorice,
-#   Bonds, NewCartoon or QuickSurf, with a fixed selection and coloring, a coloring method from
+#   Bonds, Lines, Points, NewCartoon or QuickSurf, with a fixed selection and coloring, a coloring method from
 #   ColorID, Name, Type, Element, ResName, ResType, ResID, Chain, SegName, Molecule, Backbone,
 #   Beta, Occupancy, Mass, Charge, Index and Fragment (NewCartoon also Structure), no smoothing,
 #   no periodic images and an opaque material, and no other molecule is drawn. Any other scene
 #   falls back to "VMD mesh": VMD exports the current frame as meshes, which is close to VMD's
 #   look but static, drops lines and points, and is refused by Unity above 500,000 triangles or
 #   128 MB. Visualization scripts written for VMD (for example
-#   data/EGFR_water/view_unwrapped.vmd) usually use Lines, Points, smoothing, water or
-#   transparent materials, so each example needed its own
-#   VR script. vr_prepare converts such a scene in place instead, and vr_unprepare undoes it.
+#   data/EGFR_water/view_unwrapped.vmd) usually use smoothing, large water reps or transparent
+#   materials, so each example needed its own VR script. vr_prepare converts such a scene in place instead, and vr_unprepare undoes it.
 #
 # WHEN TO USE IT
 #   After a scene's own script, when Unity shows "[VMD mesh]" or nothing. A scene that already
@@ -21,8 +20,9 @@
 #   Run "vr_prepare -check" first to see what would change.
 #
 # WHAT IT CHANGES (only visible reps of the molecule, each change printed)
-#   Lines, DynamicBonds                    -> thin CPK (Licorice and Bonds stay as they are)
-#   Points, Dotted, Solvent                -> small VDW spheres
+#   DynamicBonds                           -> thin CPK (Lines, Points, Licorice and Bonds stay
+#                                             as they are)
+#   Dotted, Solvent                        -> small VDW spheres
 #   Tube, Trace, Cartoon, Ribbons, ...     -> NewCartoon (QuickSurf when the selection has
 #                                             nucleic acid, which NewCartoon cannot draw here)
 #   Surf, MSMS, NanoShaper                 -> QuickSurf
@@ -30,9 +30,9 @@
 #   smoothing -> 0; periodic images -> off; automatic selection/color updates -> off;
 #   a transparent material -> an opaque copy named VRPrep_<material>;
 #   unsupported coloring -> Name (NewCartoon: Structure); other drawn molecules -> hidden.
-#   Water reps (every selected atom matches VMD's "water") follow -water. A converted Lines or
-#   Points rep with more atoms than -maxatoms is hidden, because Unity would stream and draw
-#   every one of them each frame.
+#   Water reps (every selected atom matches VMD's "water") follow -water. A Lines, Points or
+#   converted rep of that kind with more atoms than -maxatoms is hidden, because Unity would
+#   stream every one of them each frame.
 #   Unity's own renderers then draw the scene, so it looks close to, not identical to, VMD.
 #
 # USAGE (VMD Tk Console)
@@ -40,14 +40,15 @@
 #   vr_prepare ?molid? ?-check? ?-water hide|spheres? ?-maxatoms 60000?
 #   source start_vr.tcl        (if the bridge already runs, Unity reloads by itself)
 #   vr_unprepare ?molid?
-#   Run vr_prepare BEFORE start_vr.tcl: start_vr.tcl hides Lines reps, and vr_prepare leaves
-#   hidden reps alone, so a membrane drawn as Lines would otherwise stay hidden.
+#   start_vr.tcl hides only a Lines rep of every atom (VMD's default rep), so vr_prepare can run
+#   before or after it.
 #
 #   molid      Molecule to adapt; default "top".
 #   -check     Print what would change and change nothing.
-#   -water     hide (default): hide water reps; Unity has no point renderer and 100,000 water
-#              spheres stream slowly. spheres: draw water as small VDW spheres.
-#   -maxatoms  Largest converted Lines/Points rep kept (default 60000); larger ones are hidden.
+#   -water     hide (default): hide water reps; 100,000 water atoms stream slowly.
+#              spheres: keep water drawn as Points (or VDW, QuickSurf), and draw any other
+#              water rep as small VDW spheres.
+#   -maxatoms  Largest Lines/Points-like rep kept (default 60000); larger ones are hidden.
 #
 #   Every original setting is recorded and vr_unprepare restores it. Run vr_unprepare before
 #   editing the adapted reps in VMD. A QuickSurf rep that is too large for Unity's grid is
@@ -57,9 +58,9 @@ namespace eval ::vrprep {
     # molid -> list of records {repName setting value ...} and {molecule m drawn}, for undo.
     variable state [dict create]
     # Drawing methods the Unity live route draws.
-    variable live {vdw cpk licorice bonds newcartoon quicksurf}
-    variable lineMethods {lines dynamicbonds}
-    variable pointMethods {points dotted solvent}
+    variable live {vdw cpk licorice bonds lines points newcartoon quicksurf}
+    variable lineMethods {dynamicbonds}
+    variable pointMethods {dotted solvent}
     variable ribbonMethods {tube trace cartoon ribbons newribbons}
     variable surfaceMethods {surf msms nanoshaper}
     # Coloring methods the Unity live route draws (::vrbridge::atom_colorings in trajectory.tcl).
@@ -94,13 +95,18 @@ proc ::vrprep::plan_rep {m r water maxAtoms} {
     # Water: every selected atom is water.
     if {$atoms > 0 && [::vrprep::count $m "($selection) and not water"] == 0} {
         if {$water eq "hide"} { return [list [list show 0 "water rep ($atoms atoms) hidden (-water spheres draws it)"]] }
-        if {$method ni {vdw quicksurf}} { lappend changes [list style {VDW 0.3 8} "$style -> VDW 0.3 8 (water as small spheres)"] }
-        set method vdw
+        if {$method ni {vdw quicksurf points}} {
+            lappend changes [list style {VDW 0.3 8} "$style -> VDW 0.3 8 (water as small spheres)"]
+            set method vdw
+        }
     }
     set newMethod $method
     if {[llength $changes] == 0} {
-        if {$method in $lineMethods} {
-            # Lines and DynamicBonds become thin sticks: the bridge passes CPK's sphere scale and
+        if {$method in {lines points}} {
+            # Drawn live as they are; only their size is limited.
+            if {$atoms > $maxAtoms} { return [list [list show 0 "$style ($atoms atoms) hidden: more than -maxatoms $maxAtoms"]] }
+        } elseif {$method in $lineMethods} {
+            # DynamicBonds becomes thin sticks: the bridge passes CPK's sphere scale and
             # bond radius to Unity times 0.25, so these give a radius of about 0.1.
             set radius 0.1
             set bond [format %.2f [expr {4.0 * $radius}]]
@@ -190,12 +196,6 @@ proc vr_prepare {args} {
         foreach change $changes { puts "vr_prepare: rep $r: [lindex $change 2]" }
     }
     foreach other $others { puts "vr_prepare: molecule $other hidden (Unity draws one molecule)" }
-    # start_vr.tcl hides Lines reps, so a Lines rep hidden now was probably meant to be seen.
-    for {set r 0} {$r < [molinfo $m get numreps]} {incr r} {
-        if {![mol showrep $m $r] && [string equal -nocase [lindex [lindex [molinfo $m get [list [list rep $r]]] 0] 0] Lines]} {
-            puts "vr_prepare: note: rep $r (Lines) is hidden and left alone. If start_vr.tcl hid it, run \"mol showrep $m $r on\" and vr_prepare again (or run vr_prepare before start_vr.tcl)."
-        }
-    }
     if {![llength $plans] && ![llength $others]} {
         puts "vr_prepare: molecule $m already suits the Unity live route; nothing to change."
         return

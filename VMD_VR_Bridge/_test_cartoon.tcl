@@ -14,7 +14,7 @@
 # It checks: ribbon parameters, structure kinds and the split into two chains; coordinate
 # reads; that VMD's rep settings and frame stay unchanged; invalidation after a structure
 # change; a chain split at unselected residues; VDW, CPK and QuickSurf reps next to the
-# cartoon; the "supported":false reply for Lines; ColorID coloring; frame synchronization;
+# cartoon; the "supported":false reply for Trace; ColorID coloring; frame synchronization;
 # and a CA-only copy of the molecule. A reply for the B-spline style is saved without a check.
 #
 # Output: PASS lines on the VMD console, and in the output directory cartoon.json,
@@ -99,7 +99,7 @@ if {[catch {
     mol modstyle 0 $m NewCartoon 0.3 10 4.1 1
     save cartoon-bspline.json [::vrbridge::handle_command "TRAJ_OPEN spline" test]
     mol modstyle 0 $m NewCartoon 0.3 10 4.1 0
-    # A second rep next to the cartoon: VDW, CPK and QuickSurf are supported, Lines is not.
+    # A second rep next to the cartoon: VDW, CPK and QuickSurf are supported, Trace is not.
     mol representation VDW 1 12
     mol color ColorID 1
     mol selection {index 1 5}
@@ -111,8 +111,8 @@ if {[catch {
     check mixed-cpk-cartoon {[string match {*"supported":true*"method":"CPK"*"cartoons":*} [::vrbridge::handle_command "TRAJ_OPEN mixedcpk" test]]}
     mol modstyle 1 $m QuickSurf
     check mixed-quicksurf-cartoon {[string match {*"supported":true*"cartoons":\[\{*"quicksurfs":\[\{"id":1,"indices":\[1,5\]*} [::vrbridge::handle_command "TRAJ_OPEN surf" test]]}
-    mol modstyle 1 $m Lines
-    check other-representation-unchanged {[string match {*"supported":false*Representation Lines*} [::vrbridge::handle_command "TRAJ_OPEN lines" test]]}
+    mol modstyle 1 $m Trace
+    check other-representation-unchanged {[string match {*"supported":false*Representation Trace*} [::vrbridge::handle_command "TRAJ_OPEN trace" test]]}
     mol delrep 1 $m
     mol modcolor 0 $m ColorID 0
     check color-id {[string match {*"supported":true*} [::vrbridge::handle_command "TRAJ_OPEN color" test]]}

@@ -10,7 +10,7 @@
 #
 # Fixture: a molecule of two bonded atoms with eight frames, written to that directory and
 # deleted at the end.
-# It checks: VDW, CPK, Licorice, Bonds and QuickSurf metadata (explicit and default
+# It checks: VDW, CPK, Licorice, Bonds, Lines, Points and QuickSurf metadata (explicit and default
 # parameters); batched reads that leave VMD's frame unchanged; the per-request frame limit;
 # snapshots being private to a client; frame synchronization; invalidation after a selection
 # change; the "supported":false reply for an unsupported coloring, drawing method and dynamic
@@ -125,8 +125,19 @@ if {[catch {
     # Bonds: bond cylinders only (sphereScale 0).
     mol modstyle 0 $m Bonds 0.2 12
     check bonds-supported [string match {*"supported":true*"method":"Bonds"*"bonds":\[0,1\],"sphereScale":0,"bondRadius":0.2*} [::vrbridge::handle_command "TRAJ_OPEN bonds" client]]
+    # Lines: thin bonds (0.1 A per pixel of width), and a sphere twice that radius only for atoms
+    # without a bond in the selection; both atoms are bonded here.
+    mol modstyle 0 $m Lines 2
+    check lines-supported [string match {*"supported":true*"method":"Lines","indices":\[0,1\],"radii":\[0,0\]*"bonds":\[0,1\],"sphereScale":0.4,"bondRadius":0.2*} [::vrbridge::handle_command "TRAJ_OPEN lines" client]]
+    mol modselect 0 $m "index 0"
     mol modstyle 0 $m Lines
-    check other-representation-fallback [string match {*"supported":false*Representation Lines*} [::vrbridge::handle_command "TRAJ_OPEN fallback" client]]
+    check lines-lone-atom [string match {*"method":"Lines","indices":\[0\],"radii":\[1\]*"bonds":\[\],"sphereScale":0.2,"bondRadius":0.1*} [::vrbridge::handle_command "TRAJ_OPEN lineslone" client]]
+    mol modselect 0 $m all
+    # Points: one disc per atom, 0.3 A per pixel of size, no bonds.
+    mol modstyle 0 $m Points 2
+    check points-supported [string match {*"supported":true*"method":"Points","indices":\[0,1\],"radii":\[1.0,1.0\]*"bonds":\[\],"sphereScale":0.6,"bondRadius":0*} [::vrbridge::handle_command "TRAJ_OPEN points" client]]
+    mol modstyle 0 $m HBonds
+    check other-representation-fallback [string match {*"supported":false*Representation HBonds*} [::vrbridge::handle_command "TRAJ_OPEN fallback" client]]
     mol modstyle 0 $m VDW
     mol selupdate 0 $m on
     check dynamic-selection-fallback [string match {*"supported":false*} [::vrbridge::handle_command "TRAJ_OPEN dynamic" client]]

@@ -36,7 +36,7 @@ using UnityEngine.Rendering;
 // With a streamed subset, positions holds only the streamed atoms and mean is the mean position
 // of all atoms of that frame; TrajectoryController expands it to the full layout above.
 [Serializable] public sealed class VMDCoordinateFrame { public float[] positions, mean; }
-// One visible VDW, CPK, Licorice or Bonds rep. 'id' is the VMD rep index and 'method' the
+// One visible VDW, CPK, Licorice, Bonds, Lines or Points rep. 'id' is the VMD rep index and 'method' the
 // drawing method's name.
 [Serializable] public sealed class VMDAtomRepresentation
 {
@@ -46,18 +46,31 @@ using UnityEngine.Rendering;
     public int[] indices, bonds;
     // Per selected atom: its VMD radius (1 for Licorice and Bonds), and its color as r, g, b.
     public float[] radii, colors;
-    // sphereScale multiplies the radii, and 0 draws no spheres (Bonds); bondRadius is the bond
-    // cylinder radius, 0 for VDW. For CPK the bridge sends a quarter of the sphere and bond
-    // values of VMD's style; for Licorice both are the style's radius (trajectory.tcl).
+    // sphereScale multiplies the radii; an atom whose product is 0 gets no sphere (every atom of
+    // a Bonds rep, the bonded atoms of a Lines rep). bondRadius is the bond cylinder radius, 0
+    // for VDW and Points. For CPK the bridge sends a quarter of the sphere and bond values of
+    // VMD's style; for Licorice both are the style's radius; Lines and Points get fixed sizes
+    // (trajectory.tcl).
     public float sphereScale, bondRadius;
-    // Whether this rep draws a sphere per atom.
-    public bool DrawsSpheres => sphereScale > 0f;
+    // Whether atom i of this rep is drawn as a sphere (or, for Points, a disc).
+    public bool HasSphere(int i) => radii[i] * sphereScale > 0f;
+    // Points draws its spheres as camera-facing discs (sprites).
+    // Points draws its atoms as camera-facing discs (sprites), and so does Lines for its atoms
+    // without a bond, which VMD draws as dots.
+    public bool DrawsSprites => method == "Points" || method == "Lines";
+    // Lines draws its bonds as line cylinders, which never get thinner than a pixel width on
+    // screen, like VMD's pixel-wide lines.
+    public bool DrawsLines => method == "Lines";
 }
 
-// Draws the VDW, CPK, Licorice and Bonds reps of the coordinate route with GPU instancing: one shared
-// sphere mesh, one shared cylinder mesh, fixed-size instance batches, no per-atom
-// GameObjects. Coordinates stay in a fixed molecular reference frame: the center is
-// taken from the first frame and kept, so the molecule is not recentered every frame.
+// Draws the VDW, CPK, Licorice, Bonds, Lines and Points reps of the coordinate route with GPU
+// instancing: one shared sphere mesh, one shared cylinder mesh, one shared quad for sprites (a
+// camera-facing disc shaded like a sphere, two triangles per atom, so large point sets such as
+// water stay cheap), fixed-size instance batches, no per-atom GameObjects. Lines and Points have
+// sizes in pixels in VMD; their line cylinders and sprites keep their size in angstroms up close
+// but never get thinner on screen than MinPixels, so a thin membrane does not vanish at a
+// distance. Coordinates stay in a fixed molecular reference frame: the center is taken from the
+// first frame and kept, so the molecule is not recentered every frame.
 //
 // TrajectoryController creates this component on a child object of the
 // MoleculeRenderer, calls Initialize with the TRAJ_OPEN reply and Show for every
@@ -78,13 +91,42 @@ public sealed class VMDCoordinateScene : MonoBehaviour
         public readonly MaterialPropertyBlock properties = new MaterialPropertyBlock();
         public Batch(int count) { matrices = new Matrix4x4[count]; colors = new Vector4[count]; }
     }
-    // One sphere instance per selected atom, and two half-bond cylinder instances per bond.
-    private readonly List<Batch> spheres = new List<Batch>(), cylinders = new List<Batch>();
+    // Instances of one kind, drawn with one mesh and material: their batches, and the atom and
+    // original color of every instance in batch order, for highlighting.
+    private sealed class Group
+    {
+        public readonly List<Batch> batches = new List<Batch>();
+        public int[] atoms = Array.Empty<int>();
+        public Vector4[] colors = Array.Empty<Vector4>();
+        // count: instances; cursor: the next instance while filling colors or matrices.
+        public int count, cursor;
+        public Mesh mesh;
+        public Material material;
+        // Create the batches and arrays for 'count' instances.
+        public void Allocate()
+        {
+            for (int i = 0; i < count; i += 511) batches.Add(new Batch(Math.Min(511, count - i)));
+            atoms = new int[count];
+            colors = new Vector4[count];
+        }
+        // Instance 'index' belongs to 'atom' and has 'color'.
+        public void SetColor(int index, int atom, Vector4 color)
+        {
+            atoms[index] = atom;
+            colors[index] = color;
+            batches[index / 511].colors[index % 511] = color;
+        }
+        public void SetMatrix(int index, Matrix4x4 matrix) => batches[index / 511].matrices[index % 511] = matrix;
+    }
+    // One sphere or sprite instance per drawn atom, and two half-bond cylinder instances per bond:
+    // 'bonds' for CPK, Licorice and Bonds, 'lines' for Lines.
+    private readonly Group spheres = new Group(), sprites = new Group(), bonds = new Group(), lines = new Group();
+    private Group[] groupList;
+    private Group[] Groups => groupList ??= new[] { spheres, sprites, bonds, lines };
+    // Narrowest on-screen width, in pixels, of a line cylinder or sprite (shader property _MinPixels).
+    private const float MinPixels = 1.5f;
     // The TRAJ_OPEN reply; its reps are walked again for every frame.
     private VMDTrajectoryReply metadata;
-    // Shared meshes: a sphere of radius 1, and an open cylinder of radius 1 and height 1 along Y.
-    private Mesh sphere, cylinder;
-    private Material material;
     // Center of the first frame, after 'view' and the Z flip; subtracted from every frame.
     private Vector3 center;
     // Scale from VMD coordinates to this object's local space (MoleculeRenderer.CoordinateScale).
@@ -95,17 +137,16 @@ public sealed class VMDCoordinateScene : MonoBehaviour
     private float radiusScale = 1;
     // The frame on display; null before the first Show.
     private float[] positions;
-    // Atom and original color of every sphere and half-bond instance, in batch order, for highlighting.
-    private int[] sphereAtoms, cylinderAtoms;
-    private Vector4[] sphereColors, cylinderColors;
     // World-space bounds of all instances, used for culling and by VMDCameraController.
     public Bounds WorldBounds { get; private set; }
     // True once Show has displayed a frame.
     public bool HasFrame => positions != null;
     public int AtomCount => metadata?.atomCount ?? 0;
-    // Numbers of sphere instances and of half-bond cylinder instances.
-    public int AtomInstanceCount { get; private set; }
-    public int BondInstanceCount { get; private set; }
+    // Numbers of sphere, sprite (Points, Lines' unbonded atoms) and half-bond cylinder instances
+    // (bonds and lines together).
+    public int AtomInstanceCount => spheres.count;
+    public int SpriteInstanceCount => sprites.count;
+    public int BondInstanceCount => bonds.count + lines.count;
 
     // Read the snapshot once: the view matrix, the shared meshes and material,
     // and for every rep its validated atoms, bonds and colors. The instance
@@ -124,9 +165,19 @@ public sealed class VMDCoordinateScene : MonoBehaviour
         // A referenced instancing-enabled material retains the shader variant in player builds.
         var template = Resources.Load<Material>("VMDCoordinateInstances");
         if (template == null) throw new InvalidOperationException("VMDCoordinateInstances material is missing.");
-        material = new Material(template) { enableInstancing = true };
-        sphere = MakeSphere(12, 8);
-        cylinder = MakeCylinder(12);
+        // Spheres and bonds use the material as it is; sprites and line cylinders use copies with
+        // the VMD_SPRITE or VMD_LINE keyword and the pixel minimum, and sprites draw both faces.
+        spheres.material = bonds.material = new Material(template) { enableInstancing = true };
+        sprites.material = new Material(template) { enableInstancing = true };
+        sprites.material.EnableKeyword("VMD_SPRITE");
+        sprites.material.SetFloat("_Cull", (float)CullMode.Off);
+        sprites.material.SetFloat("_MinPixels", MinPixels);
+        lines.material = new Material(template) { enableInstancing = true };
+        lines.material.EnableKeyword("VMD_LINE");
+        lines.material.SetFloat("_MinPixels", MinPixels);
+        spheres.mesh = MakeSphere(12, 8);
+        bonds.mesh = lines.mesh = MakeCylinder(12);
+        sprites.mesh = MakeQuad();
         // Validate every rep and count its instances.
         foreach (var rep in source.reps)
         {
@@ -136,35 +187,29 @@ public sealed class VMDCoordinateScene : MonoBehaviour
                 if (atom < 0 || atom >= source.atomCount) throw new FormatException("Invalid atom index.");
             foreach (int atom in rep.bonds)
                 if (atom < 0 || atom >= source.atomCount) throw new FormatException("Invalid bond index.");
-            if (rep.DrawsSpheres) AtomInstanceCount += rep.indices.Length;
-            BondInstanceCount += rep.bonds.Length; // Two colored half-bonds per bond.
+            for (int i = 0; i < rep.indices.Length; i++)
+                if (rep.HasSphere(i)) AtomGroup(rep).count++;
+            BondGroup(rep).count += rep.bonds.Length; // Two colored half-bonds per bond.
         }
-        Allocate(spheres, AtomInstanceCount);
-        Allocate(cylinders, BondInstanceCount);
-        sphereAtoms = new int[AtomInstanceCount]; sphereColors = new Vector4[AtomInstanceCount];
-        cylinderAtoms = new int[BondInstanceCount]; cylinderColors = new Vector4[BondInstanceCount];
+        foreach (var group in Groups) group.Allocate();
         // Store the instance colors. A half-bond has the color of the atom it starts from.
-        int si = 0, bi = 0;
+        foreach (var group in Groups) group.cursor = 0;
         foreach (var rep in source.reps)
         {
+            Group atoms = AtomGroup(rep), halves = BondGroup(rep);
             var colorByAtom = new Dictionary<int, Vector4>();
             for (int i = 0; i < rep.indices.Length; i++)
             {
                 var color = new Vector4(rep.colors[i*3], rep.colors[i*3+1], rep.colors[i*3+2], 1);
                 colorByAtom.Add(rep.indices[i], color);
-                if (!rep.DrawsSpheres) continue;
-                sphereAtoms[si] = rep.indices[i]; sphereColors[si] = color;
-                spheres[si / 511].colors[si++ % 511] = color;
+                if (rep.HasSphere(i)) atoms.SetColor(atoms.cursor++, rep.indices[i], color);
             }
-            for (int i = 0; i < rep.bonds.Length; i++)
-            {
-                cylinderAtoms[bi] = rep.bonds[i]; cylinderColors[bi] = colorByAtom[rep.bonds[i]];
-                cylinders[bi / 511].colors[bi++ % 511] = colorByAtom[rep.bonds[i]];
-            }
+            foreach (int atom in rep.bonds)
+                halves.SetColor(halves.cursor++, atom, colorByAtom[atom]);
         }
-        foreach (var batch in spheres) batch.properties.SetVectorArray("_AtomColor", batch.colors);
-        foreach (var batch in cylinders) batch.properties.SetVectorArray("_AtomColor", batch.colors);
-        // Drawn sphere radius per atom, in local units, for TryPickAtom; the largest when two
+        foreach (var group in Groups)
+            foreach (var batch in group.batches) batch.properties.SetVectorArray("_AtomColor", batch.colors);
+        // Drawn sphere or disc radius per atom, in local units, for TryPickAtom; the largest when two
         // reps draw the same atom.
         sphereRadius = new float[source.atomCount];
         foreach (var rep in source.reps)
@@ -173,34 +218,31 @@ public sealed class VMDCoordinateScene : MonoBehaviour
                     rep.radii[i] * rep.sphereScale * scale * radiusScale);
     }
 
-    // Per atom index, the radius of its drawn sphere in local units, 0 when no rep here draws a
-    // sphere for it (Bonds draws none). Set by Initialize.
+    // Per atom index, the radius of its drawn sphere or disc in local units, 0 when no rep here
+    // draws one for it (Bonds draws none, Lines only for atoms without a bond). Set by Initialize.
     private float[] sphereRadius;
 
-    // Mute every sphere and half-bond whose atom is not in 'selected';
+    // Mute every sphere, sprite and half-bond whose atom is not in 'selected';
     // null restores VMD's colors. Called by VMDHighlightController.
     public void SetHighlight(bool[] selected, float dimming)
     {
-        if (sphereAtoms == null) return;
-        Recolor(spheres, sphereAtoms, sphereColors, selected, dimming);
-        Recolor(cylinders, cylinderAtoms, cylinderColors, selected, dimming);
+        if (metadata == null) return;
+        foreach (var group in Groups) Recolor(group, selected, dimming);
     }
 
-    // Set the instance colors of 'batches' from 'original',
+    // Set the instance colors of 'group' from its original colors,
     // dimming unselected atoms, and pass them to the shader.
-    private static void Recolor(List<Batch> batches, int[] atoms, Vector4[] original, bool[] selected, float dimming)
+    private static void Recolor(Group group, bool[] selected, float dimming)
     {
-        for (int i = 0; i < atoms.Length; i++)
-            batches[i / 511].colors[i % 511] = VMDHighlightController.IsSelected(selected, atoms[i])
-                ? original[i] : (Vector4)VMDHighlightController.Dim(original[i], dimming);
-        foreach (var batch in batches) batch.properties.SetVectorArray("_AtomColor", batch.colors);
+        for (int i = 0; i < group.atoms.Length; i++)
+            group.batches[i / 511].colors[i % 511] = VMDHighlightController.IsSelected(selected, group.atoms[i])
+                ? group.colors[i] : (Vector4)VMDHighlightController.Dim(group.colors[i], dimming);
+        foreach (var batch in group.batches) batch.properties.SetVectorArray("_AtomColor", batch.colors);
     }
 
-    // Create the batches for 'count' instances.
-    private static void Allocate(List<Batch> batches, int count)
-    {
-        for (int i = 0; i < count; i += 511) batches.Add(new Batch(Math.Min(511, count - i)));
-    }
+    // The group that draws a rep's atoms, and the one that draws its bonds.
+    private Group AtomGroup(VMDAtomRepresentation rep) => rep.DrawsSprites ? sprites : spheres;
+    private Group BondGroup(VMDAtomRepresentation rep) => rep.DrawsLines ? lines : bonds;
 
     // Display one frame: x, y, z per atom, in VMD coordinates. The first frame also
     // fixes the center. Throws FormatException for a wrong length or a non-finite value.
@@ -281,18 +323,21 @@ public sealed class VMDCoordinateScene : MonoBehaviour
     // expects. Called by Show, and by LateUpdate when the transform has changed.
     private void UpdateMatrices()
     {
-        int si = 0, bi = 0;
+        foreach (var group in Groups) group.cursor = 0;
         Matrix4x4 root = transform.localToWorldMatrix;
         Bounds bounds = new Bounds();
         bool first = true;
         foreach (var rep in metadata.reps)
         {
+            Group atoms = AtomGroup(rep), halves = BondGroup(rep);
             for (int i = 0; i < rep.indices.Length; i++)
             {
                 Vector3 p = Point(rep.indices[i]);
                 float radius = rep.radii[i] * rep.sphereScale * scale * radiusScale;
-                if (rep.DrawsSpheres)
-                    spheres[si / 511].matrices[si++ % 511] = root * Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * radius);
+                // A sprite's matrix carries only its center and radius; the shader turns the quad
+                // toward each eye.
+                if (rep.HasSphere(i))
+                    atoms.SetMatrix(atoms.cursor++, root * Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * radius));
                 // The bounds allow for the larger of the
                 // sphere and the bond radius around each atom.
                 var atomBounds = new Bounds(p, Vector3.one * (Mathf.Max(radius, rep.bondRadius * scale * radiusScale) * 2));
@@ -303,8 +348,8 @@ public sealed class VMDCoordinateScene : MonoBehaviour
                 // A bond is two half-cylinders, one from each
                 // atom to the midpoint, each in its atom's color.
                 Vector3 a = Point(rep.bonds[i]), b = Point(rep.bonds[i+1]), mid = (a + b) * 0.5f;
-                SetBond(bi++, a, mid, rep.bondRadius * scale * radiusScale, root);
-                SetBond(bi++, b, mid, rep.bondRadius * scale * radiusScale, root);
+                halves.SetMatrix(halves.cursor++, BondMatrix(a, mid, rep.bondRadius * scale * radiusScale, root));
+                halves.SetMatrix(halves.cursor++, BondMatrix(b, mid, rep.bondRadius * scale * radiusScale, root));
             }
         }
         // World-space box that encloses the local bounds under this transform.
@@ -315,13 +360,13 @@ public sealed class VMDCoordinateScene : MonoBehaviour
         transform.hasChanged = false;
     }
 
-    // Place cylinder instance 'index' from a to b: the unit cylinder is scaled to the bond radius
-    // and the segment length, turned from the Y axis to the segment direction and centered on it.
-    private void SetBond(int index, Vector3 a, Vector3 b, float radius, Matrix4x4 root)
+    // The matrix of a cylinder from a to b: the unit cylinder is scaled to the bond radius and the
+    // segment length, turned from the Y axis to the segment direction and centered on it.
+    private static Matrix4x4 BondMatrix(Vector3 a, Vector3 b, float radius, Matrix4x4 root)
     {
         Vector3 direction = b - a;
         Quaternion rotation = direction.sqrMagnitude > 1e-12f ? Quaternion.FromToRotation(Vector3.up, direction) : Quaternion.identity;
-        cylinders[index / 511].matrices[index % 511] = root * Matrix4x4.TRS((a+b)*0.5f, rotation, new Vector3(radius, direction.magnitude, radius));
+        return root * Matrix4x4.TRS((a+b)*0.5f, rotation, new Vector3(radius, direction.magnitude, radius));
     }
 
     // Submit the instances for this frame, after updating
@@ -332,18 +377,17 @@ public sealed class VMDCoordinateScene : MonoBehaviour
         if (transform.hasChanged) UpdateMatrices();
         // Null graphics device is used by the headless verification project.
         if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return;
-        Draw(sphere, spheres);
-        Draw(cylinder, cylinders);
+        foreach (var group in Groups) Draw(group);
     }
 
     // One instanced draw call per batch, without shadows.
-    private void Draw(Mesh mesh, List<Batch> batches)
+    private void Draw(Group group)
     {
-        foreach (var batch in batches)
+        foreach (var batch in group.batches)
         {
-            var parameters = new RenderParams(material) { worldBounds = WorldBounds, matProps = batch.properties,
+            var parameters = new RenderParams(group.material) { worldBounds = WorldBounds, matProps = batch.properties,
                 layer = gameObject.layer, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false };
-            Graphics.RenderMeshInstanced(parameters, mesh, 0, batch.matrices, batch.matrices.Length);
+            Graphics.RenderMeshInstanced(parameters, group.mesh, 0, batch.matrices, batch.matrices.Length);
         }
     }
 
@@ -385,8 +429,30 @@ public sealed class VMDCoordinateScene : MonoBehaviour
         mesh.RecalculateBounds(); return mesh;
     }
 
-    // The meshes and the material were created by Initialize and are destroyed with the component.
-    private void OnDestroy() { Release(sphere); Release(cylinder); Release(material); }
+    // Quad from (-1, -1) to (1, 1) in the XY plane for sprites; VMDCoordinateInstances.shader's
+    // VMD_SPRITE variant reads the corner from the vertex position and turns it toward the eye.
+    private static Mesh MakeQuad()
+    {
+        var mesh = new Mesh
+        {
+            name = "Shared point sprite",
+            vertices = new[] { new Vector3(-1, -1, 0), new Vector3(1, -1, 0), new Vector3(1, 1, 0), new Vector3(-1, 1, 0) },
+            normals = new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back },
+            triangles = new[] { 0, 2, 1, 0, 3, 2 }
+        };
+        mesh.RecalculateBounds(); return mesh;
+    }
+
+    // The meshes and materials were created by Initialize and are destroyed with the component
+    // (bonds share the spheres' material and the lines' mesh).
+    private void OnDestroy()
+    {
+        foreach (var group in new[] { spheres, sprites, lines })
+        {
+            Release(group.mesh);
+            Release(group.material);
+        }
+    }
     // Outside Play mode Unity requires DestroyImmediate instead of Destroy.
     private static void Release(UnityEngine.Object value)
     {

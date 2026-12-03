@@ -188,7 +188,7 @@ The OpenXR runtime supplies each eye's view and projection, distortion correctio
 **Ray highlighting (`VMDRayHighlight`).** All parts are resolved with one `SELECT` each when VMD connects, so switching between parts sends nothing to VMD. Atoms in no part are ignored, and when parts overlap an atom belongs to the first. The ray picks what is drawn:
 
 - QuickSurf: the point where the ray enters a surface, found by evaluating the same Gaussian density along the ray, and the atom contributing most density there.
-- VDW and CPK: the first drawn sphere the ray enters.
+- VDW, CPK, Licorice and Points (and the dots of Lines): the first drawn sphere or disc the ray enters. Atoms drawn only as bonds (Bonds, the bonded atoms of Lines) are picked like NewCartoon atoms, within the pick radius.
 - NewCartoon: the first atom within 4 Å of the ray (**Pick Radius** on the component).
 
 The nearest hit wins. A surface or sphere that contains the hand is passed through, so at immersive size the ray picks what it points at; only what the ray enters is picked, never just the structure around the hand. Nothing is picked while the ray rests on the status panel, and the highlight clears about 0.25 s after the ray leaves the molecule. The Near-Far interactor hides its ray while the hand is inside the molecule's grab volume, which at immersive size is all the time; the controller's aim is still used, and a thin white pointer line from the hand to the hit (or 3 m ahead) shows it. In Simulator mode the pick follows the mouse cursor (the camera's ray through it) instead of the controller's ray: the simulator aims the controller at the point where the cursor's physics ray hits the molecule's grab volume, so the controller's own ray passes beside the atom under the cursor. Each change of the pointed part is logged as a `[VMDHighlight]` line. Checked on a Valve Index (2026-11-18), not yet on a Meta Quest.
@@ -201,7 +201,7 @@ flowchart TD
     Open --> Compatible{"Scene eligible<br/>for Unity live?"}
 
     Compatible -->|Compatible| Live["Unity live<br/>TRAJ_READ buffers coordinate batches"]
-    Live --> Atoms["VDW / CPK<br/>Update instanced spheres and bonds"]
+    Live --> Atoms["VDW / CPK / Licorice / Bonds / Lines / Points<br/>Update instanced spheres, sprites and bonds"]
     Live --> Cartoon["NewCartoon<br/>Rebuild the ribbon mesh"]
     Live --> Surface["QuickSurf<br/>Compute the molecular surface on the GPU"]
     Atoms --> Frame["Draw the requested frame<br/>TRAJ_SYNC aligns VMD after pause, step or seek"]
@@ -219,7 +219,7 @@ flowchart TD
     Import -. Scene signature changes while paused .-> Open
 ```
 
-**Unity live compatibility.** One visible top molecule with atoms and frames, and all visible representations must use VDW, CPK, Licorice, Bonds, protein NewCartoon or QuickSurf with a supported coloring method, fixed selection and opaque material. Periodic images, smoothing, dynamic selection or color updates, or any unsupported visible representation (such as Lines) select VMD mesh for the whole scene. QuickSurf also requires compute shaders and asynchronous GPU readback. Supported colorings and renderer details: [COORDINATE_PLAYBACK.md](COORDINATE_PLAYBACK.md#implementation-and-scope).
+**Unity live compatibility.** One visible top molecule with atoms and frames, and all visible representations must use VDW, CPK, Licorice, Bonds, Lines, Points, protein NewCartoon or QuickSurf with a supported coloring method, fixed selection and opaque material. Periodic images, smoothing, dynamic selection or color updates, or any unsupported visible representation (such as Lines) select VMD mesh for the whole scene. QuickSurf also requires compute shaders and asynchronous GPU readback. Supported colorings and renderer details: [COORDINATE_PLAYBACK.md](COORDINATE_PLAYBACK.md#implementation-and-scope).
 
 **Manual export and import.** Pause playback and use **Export current VMD scene** or call `RefreshFromVMD()`. To import a saved export, set `Local Obj Path` and use **Load local VMD OBJ**, keeping the referenced MTL file alongside the OBJ. Keep `scene.binding` alongside bridge exports if coordinate-driven mesh playback is needed; older OBJ/MTL pairs remain loadable as static geometry. **Return to coordinate view** restores the original atom view. Explicit export/import and atom-view actions leave automatic coordinate rendering until a style change.
 

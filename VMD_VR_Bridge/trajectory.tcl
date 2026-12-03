@@ -97,6 +97,11 @@ proc ::vrbridge::trajectory_signature {} {
 #   computed in single precision as VMD does;
 #   an empty range gives the middle of the scale.
 namespace eval ::vrbridge {
+    # Sizes in angstroms for one screen pixel of a Lines width and a Points size, which VMD gives
+    # in pixels (see trajectory_metadata). 0.1 is the line radius vr_prepare used for EGFR's
+    # membrane before Lines were drawn live.
+    variable line_radius 0.1
+    variable point_radius 0.3
     variable atom_colorings {ColorID Name Type Element ResName ResType ResID Chain SegName Molecule Backbone Beta Occupancy Mass Charge Index Fragment}
     variable scale_properties {Beta beta Occupancy occupancy Mass mass Charge charge Index index Fragment fragment}
 }
@@ -196,11 +201,11 @@ proc ::vrbridge::trajectory_atom_colors {sel coloring {m ""} {rep ""}} {
 # trajectory_sessions.
 # Returns the JSON fields, without the enclosing braces: supported, token, molecule,
 # atomCount, frameCount, frame (VMD's displayed frame), matrix (the molecule's
-# global * scale * rotate * center matrix as 16 numbers), reps (the VDW, CPK, Licorice and
-# Bonds reps), cartoons (see cartoon.tcl) and quicksurfs (see quicksurf.tcl).
+# global * scale * rotate * center matrix as 16 numbers), reps (the VDW, CPK, Licorice, Bonds,
+# Lines and Points reps), cartoons (see cartoon.tcl) and quicksurfs (see quicksurf.tcl).
 # The scene qualifies when the top molecule is the only drawn molecule and has atoms and
-# frames, and every visible rep uses VDW, CPK, Licorice, Bonds, NewCartoon or QuickSurf with a
-# fixed selection, a supported coloring (see trajectory_atom_colors), no periodic images, no
+# frames, and every visible rep uses VDW, CPK, Licorice, Bonds, Lines, Points, NewCartoon or
+# QuickSurf with a fixed selection, a supported coloring (see trajectory_atom_colors), no periodic images, no
 # smoothing and an opaque material. Otherwise an error is
 # raised; trajectory_command reports it as "supported":false with the message, and Unity then
 # shows the scene through the VMD mesh route.
@@ -229,7 +234,7 @@ proc ::vrbridge::trajectory_metadata {owner {subset 0}} {
         set method [lindex $style 0]
         # animation/render.tcl's "mol representation Quicksurf" keeps VMD's alternate spelling.
         if {[string equal -nocase $method QuickSurf]} { set method QuickSurf }
-        if {$method ni {VDW CPK Licorice Bonds NewCartoon QuickSurf}} { error "Representation $method uses the existing renderer" }
+        if {$method ni {VDW CPK Licorice Bonds Lines Points NewCartoon QuickSurf}} { error "Representation $method uses the existing renderer" }
         if {[mol selupdate $r $m] || [mol colupdate $r $m]} { error "Dynamic selections/colors use the existing renderer" }
         if {[mol showperiodic $m $r] ni {{} none} || [mol smoothrep $m $r] != 0} { error "Periodic images/smoothing use the existing renderer" }
         # Element 5 of the material settings is read as the opacity.
@@ -243,16 +248,16 @@ proc ::vrbridge::trajectory_metadata {owner {subset 0}} {
             lappend surfaces [::vrbridge::quicksurf_metadata $m $selection $coloring $style $r]
             continue
         }
-        # VDW, CPK, Licorice and Bonds: the selected atoms' indices, radii and colors. CPK,
-        # Licorice and Bonds add the bonds between selected atoms as index pairs, each bond once
-        # (lower index first).
+        # VDW, CPK, Licorice, Bonds, Lines and Points: the selected atoms' indices, radii and
+        # colors. CPK, Licorice, Bonds and Lines add the bonds between selected atoms as index
+        # pairs, each bond once (lower index first).
         set sel [atomselect $m $selection]
         set code [catch {
             set indices [$sel get index]
             set radii [$sel get radius]
             set colors [::vrbridge::trajectory_atom_colors $sel $coloring $m $r]
             set bonds {}
-            if {$method ne "VDW"} {
+            if {$method ni {VDW Points}} {
                 set selected [dict create]
                 foreach i $indices { dict set selected $i 1 }
                 foreach i $indices neighbors [$sel getbonds] {
@@ -272,6 +277,12 @@ proc ::vrbridge::trajectory_metadata {owner {subset 0}} {
             # - Bonds: element 1 is the bond radius; no spheres, so an atom without a bond in the
             #   selection is not drawn.
             # A bare "Licorice" or "Bonds" style means VMD's default radius, 0.3.
+            # Lines and Points are sized in screen pixels in VMD (style element 1: line width,
+            # point size; 1 when bare), which means nothing in a headset, so they get fixed sizes
+            # in angstroms per pixel (line_radius, point_radius in the namespace):
+            # - Lines: thin bond cylinders; an atom without a bond in the selection, which VMD
+            #   draws as a dot, gets a sphere twice the line radius (radii 1, bonded atoms 0).
+            # - Points: one sphere per atom, which Unity draws as a camera-facing disc.
             set sphere [lindex $style 1]
             set bond 0
             switch -- $method {
@@ -283,6 +294,24 @@ proc ::vrbridge::trajectory_metadata {owner {subset 0}} {
                     set bond [lindex $style 1]
                     if {$bond eq ""} { set bond 0.3 }
                     set sphere [expr {$method eq "Licorice" ? $bond : 0}]
+                    set radii [lrepeat [llength $indices] 1.0]
+                }
+                Lines {
+                    variable line_radius
+                    set width [lindex $style 1]
+                    if {$width eq ""} { set width 1 }
+                    set bond [expr {$line_radius * $width}]
+                    set sphere [expr {2 * $bond}]
+                    set bonded [dict create]
+                    foreach {i j} $bonds { dict set bonded $i 1; dict set bonded $j 1 }
+                    set radii {}
+                    foreach i $indices { lappend radii [expr {[dict exists $bonded $i] ? 0 : 1}] }
+                }
+                Points {
+                    variable point_radius
+                    set size [lindex $style 1]
+                    if {$size eq ""} { set size 1 }
+                    set sphere [expr {$point_radius * $size}]
                     set radii [lrepeat [llength $indices] 1.0]
                 }
             }

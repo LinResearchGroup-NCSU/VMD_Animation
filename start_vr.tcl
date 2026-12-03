@@ -3,8 +3,9 @@
 # From another directory, source /path/to/VMD_Animation/start_vr.tcl instead.
 # Load your molecule and trajectory in VMD first. Unity may already be in Play mode;
 # it connects automatically.
-# On the top molecule, Lines representations are hidden and existing NewCartoon
-# representations are shown by drawing method, regardless of their rep indices.
+# On the top molecule, Lines representations of every atom (VMD's default rep after "mol new")
+# are hidden and existing NewCartoon representations are shown by drawing method, regardless of
+# their rep indices. Lines of a chosen selection stay as they are.
 # Other representations keep their visibility; no representations are created.
 # Running this script again reloads the bridge and disconnects existing clients;
 # Unity reconnects by itself. Molecular data is left unchanged.
@@ -30,13 +31,17 @@ apply {{script_directory} {
     set molid [molinfo top]
     if {$molid >= 0} {
         for {set rep 0} {$rep < [molinfo $molid get numreps]} {incr rep} {
-            set style [lindex [molinfo $molid get [list [list rep $rep]]] 0]
+            lassign [molinfo $molid get [list [list rep $rep] [list selection $rep]]] style selection
             switch -nocase -- [lindex $style 0] {
-                Lines { mol showrep $molid $rep off }
+                Lines {
+                    # Only VMD's default rep (Lines of every atom, left over from "mol new"); a
+                    # Lines rep of a chosen selection, such as a membrane, stays visible.
+                    if {[string trim $selection] eq "all"} { mol showrep $molid $rep off }
+                }
                 NewCartoon { mol showrep $molid $rep on }
             }
         }
-        # Lines are still hidden when no NewCartoon exists; configure a supported
+        # The default Lines rep is still hidden when no NewCartoon exists; configure a
         # representation in VMD if no visible representation remains.
     }
 
