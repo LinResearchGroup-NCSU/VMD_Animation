@@ -34,11 +34,22 @@ using UnityEngine.XR.OpenXR;
 // Placement: when the molecule first appears it is turned toward the user, scaled and placed in
 // front of the head (LateUpdate, FitMolecule), and the status panel is placed in view with it. In
 // Headset mode the first placement waits until the headset is in use (the OpenXR session is focused
-// and the runtime reports a user present) and then until the head pose has been steady for a
-// second, so a headset that is still lying on a desk, being picked up or being put on does not fix
-// the view. (SteamVR reports a tracked, perfectly steady head while the headset lies on a desk;
-// placing from that pose put the molecule at desk height, facing away.) Recenter and ToggleImmersive place it again, and so does a change of the runtime's
-// tracking origin (for example a system recenter with the headset's menu button).
+// and the runtime reports a user present) and then until the head has been steady for a second
+// while looking roughly level (ReadyToPlace), so a headset that is still lying on a desk, being
+// picked up or put on, or a user looking down at the controllers does not fix the view. (SteamVR
+// reports a tracked, perfectly steady head while the headset lies on a desk; placing from that pose
+// put the molecule at desk height, facing away. On 2026-11-18 a seated user looking down and to the
+// side when the head first held still got the molecule behind them.) Without such a gaze within
+// PlacementWaitSeconds it is placed anyway. Recenter and ToggleImmersive place it again, and so
+// does a change of the runtime's tracking origin (for example a system recenter with the
+// headset's menu button).
+// Headset mode also corrects a placement that missed (Watch):
+// - Until the user first moves the molecule (grab, Recenter, ToggleImmersive), it is placed in
+//   front again when it has been out of view for AutoRecenterSeconds while the user looks ahead
+//   with a steady, level head (autoRecenter).
+// - After the headset has been taken off for PutOnAbsentSeconds and put on again, the next steady,
+//   level gaze places it in front at the in-front size, for the next user (placeAgainWhenPutOn).
+//   This needs a runtime that reports user presence; one that does not never triggers it.
 //
 // Viewpoint diagnostics: every placement and the tracking origin setup are logged with the prefix
 // "[VMDView]" (head, origin and target poses, requested and current tracking origin mode), so a
@@ -99,6 +110,10 @@ public class VMDXRBootstrap : MonoBehaviour
     [SerializeField, Range(0f, 1f)] private float immersiveCenterAhead = 0.3f;
     [Tooltip("Background in Simulator and Headset modes. The default skybox's horizon and ground do not match the real floor and distract from the molecule; the desktop camera keeps the skybox.")]
     [SerializeField] private Color xrBackground = new Color(0.16f, 0.17f, 0.19f);
+    [Tooltip("Headset mode: until the user first grabs, recenters or resizes the molecule, place it in front again when it stays out of view while the user looks ahead.")]
+    [SerializeField] private bool autoRecenter = true;
+    [Tooltip("Headset mode: place the molecule in front again, at the in-front size, when the headset is put on after being taken off (needs a runtime that reports user presence).")]
+    [SerializeField] private bool placeAgainWhenPutOn = true;
 
     // Reusable buffer for measuring the molecule's bounds.
     private readonly List<Renderer> renderers = new List<Renderer>();
@@ -109,12 +124,37 @@ public class VMDXRBootstrap : MonoBehaviour
     private bool startedXR, fitted, oriented, immersive;
     // Frame at which to fit again, -1 when no fit is pending.
     private int refitFrame = -1;
-    // Headset mode: once the headset is in use (HeadsetInUse), the first fit waits for a steady head
-    // pose (at most this long), so it lands where the user is looking; headWaitUntil is the deadline,
-    // -1 while the headset is not in use. headsetInUse is the last state logged.
-    private const float HeadPoseWaitSeconds = 10f;
+    // Headset mode: once the headset is in use (HeadsetInUse), a gated placement (the first one, or
+    // the one after the headset is put on again) waits for a steady, level head (at most this long),
+    // so it lands where the user looks ahead; headWaitUntil is the deadline, -1 while the headset is
+    // not in use. headsetInUse is the last state logged.
+    private const float PlacementWaitSeconds = 20f;
     private float headWaitUntil = -1f;
     private bool? headsetInUse;
+    // Level gaze: the head's forward within this pitch of the horizon and its roll within this
+    // angle (GazeLevel).
+    private const float LevelPitchDegrees = 25f;
+    private const float LevelRollDegrees = 20f;
+    // Why a gated placement is still waiting, and when that was last logged (LogWait).
+    private string waitReason;
+    private float waitLoggedAt = -10f;
+    // A gated placement after the headset was put on again is pending (WatchPutOn).
+    private bool placeAgainPending;
+    // Taken off: the runtime reports no user present for this long before a put-on counts.
+    // absentSince is -1 while a user is present.
+    private const float PutOnAbsentSeconds = 2f;
+    private float absentSince = -1f;
+    // Automatic recentering: the molecule's center more than this far from the gaze, for this
+    // long with a steady, level head, before it is placed in front again. userMoved: the user has
+    // grabbed, recentered or resized the molecule since it was last placed for a new wearer, which
+    // ends automatic recentering.
+    private const float AutoRecenterDegrees = 60f;
+    private const float AutoRecenterSeconds = 2f;
+    private bool userMoved;
+    private VMDMoleculeGrab grab;
+
+    // The molecule has had its first placement; VMDMoleculeGrab counts only grabs that start after it.
+    public bool Placed => fitted;
     // Steady: the head moved less than HeadSettleMeters and turned less than HeadSettleDegrees
     // during the last HeadSettleSeconds. settleSince is -1 while the head is untracked.
     private const float HeadSettleSeconds = 1f;
@@ -155,8 +195,11 @@ public class VMDXRBootstrap : MonoBehaviour
         if (molecule == null) molecule = FindAnyObjectByType<MoleculeRenderer>();
         // After the rig is active, so the grab interactable joins the interactors' interaction
         // manager.
-        if (xr && molecule != null && molecule.GetComponent<VMDMoleculeGrab>() == null)
-            molecule.gameObject.AddComponent<VMDMoleculeGrab>();
+        if (xr && molecule != null)
+        {
+            grab = molecule.GetComponent<VMDMoleculeGrab>();
+            if (grab == null) grab = molecule.gameObject.AddComponent<VMDMoleculeGrab>();
+        }
         if (xr && GetComponent<VMDVRController>() == null)
             gameObject.AddComponent<VMDVRController>();
         if (xr && GetComponent<VMDRayHighlight>() == null)
@@ -241,6 +284,8 @@ public class VMDXRBootstrap : MonoBehaviour
 
     // Fit the molecule in front of the user when it first appears. Later rebuilds of the geometry
     // (drawing-method switch, reconnect) keep the user's grabs and scaling; Recenter fits again.
+    // Headset mode also places it again after the headset is put on, and while the user has not
+    // moved it, when it stays out of view (see the header).
     private void LateUpdate()
     {
         if (ActiveMode == Mode.Desktop || molecule == null || xrOrigin == null)
@@ -251,14 +296,29 @@ public class VMDXRBootstrap : MonoBehaviour
             originChanged = false;
             LogTrackingSetup("Tracking origin changed");
             if (fitted)
+                PlaceAgain("tracking origin changed");
+        }
+        bool headset = ActiveMode == Mode.Headset;
+        if (headset && fitted)
+            WatchPutOn();
+        // Headset: the first placement, and the one after the headset is put on again, wait until
+        // XR has started, the headset is in use and the head is steady and level.
+        if (headset && (!oriented || placeAgainPending))
+        {
+            if (!ReadyToPlace())
+                return;
+            if (placeAgainPending)
             {
-                Recenter();
-                placementReason = "tracking origin changed";
+                placeAgainPending = false;
+                userMoved = false;
+                if (immersive)
+                {
+                    immersive = false;
+                    Immersive = false;
+                }
+                PlaceAgain("headset put on again");
             }
         }
-        // Headset: wait until XR has started, the headset is in use and the head pose is steady.
-        if (!oriented && ActiveMode == Mode.Headset && !ReadyForFirstPlacement())
-            return;
         // Nothing is drawn yet.
         if (!VMDCameraController.TryGetMoleculeBounds(molecule, renderers, out Bounds bounds))
             return;
@@ -281,13 +341,15 @@ public class VMDXRBootstrap : MonoBehaviour
             if (first && statusPanel != null)
                 statusPanel.PlaceInView();
         }
+        else if (headset && autoRecenter && !userMoved)
+            AutoRecenter(bounds);
     }
 
-    // Headset mode, before the first placement: whether XR runs with its tracking origin applied,
-    // the headset is in use and the head pose has been steady for HeadSettleSeconds, or has been in
-    // use for HeadPoseWaitSeconds. Called every frame until the first placement, so HeadSettled
-    // keeps following the head.
-    private bool ReadyForFirstPlacement()
+    // Headset mode, before a gated placement: whether XR runs with its tracking origin applied, the
+    // headset is in use and the head has been steady for HeadSettleSeconds while looking level, or
+    // has been in use for PlacementWaitSeconds. Called every frame while a placement waits, so
+    // HeadSettled keeps following the head.
+    private bool ReadyToPlace()
     {
         if (!startedXR || !originReady)
             return false;
@@ -295,18 +357,126 @@ public class VMDXRBootstrap : MonoBehaviour
         if (headsetInUse != inUse)
         {
             headsetInUse = inUse;
-            Debug.Log($"[VMDView] Headset {(inUse ? "in use; placing once the head is steady" : "not in use yet; waiting before placing")}: " +
+            Debug.Log($"[VMDView] Headset {(inUse ? "in use; placing once the head is steady and level" : "not in use yet; waiting before placing")}: " +
                       $"session focused {OpenXRUtility.IsSessionFocused}, user present {OpenXRUtility.IsUserPresent}; t={Time.unscaledTime:F1} s.", this);
         }
         if (!inUse)
         {
             headWaitUntil = -1f;
             settleSince = -1f;
+            waitReason = null;
             return false;
         }
+        float now = Time.unscaledTime;
         if (headWaitUntil < 0f)
-            headWaitUntil = Time.unscaledTime + HeadPoseWaitSeconds;
-        return HeadSettled() || Time.unscaledTime >= headWaitUntil;
+            headWaitUntil = now + PlacementWaitSeconds;
+        bool steady = HeadSettled(HeadSettleSeconds);
+        bool level = GazeLevel(out float pitch, out float roll);
+        if (steady && level)
+        {
+            waitReason = null;
+            return true;
+        }
+        if (now >= headWaitUntil)
+        {
+            Debug.Log($"[VMDView] No steady, level gaze within {PlacementWaitSeconds:F0} s; placing anyway (pitch {pitch:F0}, roll {roll:F0}); t={now:F1} s.", this);
+            waitReason = null;
+            return true;
+        }
+        LogWait(!HeadTracked() ? "head not tracked" : !level ? "not looking level" : "head moving", pitch, roll);
+        return false;
+    }
+
+    // [VMDView] line when the reason a gated placement waits changes, at most once a second.
+    private void LogWait(string reason, float pitch, float roll)
+    {
+        float now = Time.unscaledTime;
+        if (reason == waitReason || now - waitLoggedAt < 1f)
+            return;
+        waitReason = reason;
+        waitLoggedAt = now;
+        Debug.Log($"[VMDView] Waiting to place: {reason} (pitch {pitch:F0}, roll {roll:F0}; level means within {LevelPitchDegrees:F0} and {LevelRollDegrees:F0}); t={now:F1} s.", this);
+    }
+
+    // Whether the head looks roughly level: its forward within LevelPitchDegrees of the XR
+    // Origin's horizontal plane and its roll within LevelRollDegrees. pitch is positive looking up,
+    // roll positive tilting right. False without a head camera.
+    private bool GazeLevel(out float pitch, out float roll)
+    {
+        pitch = roll = 0f;
+        Camera head = Camera.main;
+        if (head == null)
+            return false;
+        Vector3 up = xrOrigin.transform.up;
+        pitch = 90f - Vector3.Angle(up, head.transform.forward);
+        roll = -Mathf.Asin(Mathf.Clamp(Vector3.Dot(head.transform.right, up), -1f, 1f)) * Mathf.Rad2Deg;
+        return Mathf.Abs(pitch) <= LevelPitchDegrees && Mathf.Abs(roll) <= LevelRollDegrees;
+    }
+
+    // Headset mode, after the first placement: notice the headset being taken off (no user present
+    // for PutOnAbsentSeconds) and put on again, and then queue a gated placement for the new wearer.
+    // A shorter absence (a sensor flicker, a quick adjustment) keeps the placement.
+    private void WatchPutOn()
+    {
+        if (!placeAgainWhenPutOn)
+            return;
+        float now = Time.unscaledTime;
+        if (!OpenXRUtility.IsUserPresent)
+        {
+            if (absentSince < 0f)
+            {
+                absentSince = now;
+                Debug.Log($"[VMDView] Headset taken off (no user present); t={now:F1} s.", this);
+            }
+            return;
+        }
+        if (absentSince < 0f)
+            return;
+        bool longEnough = now - absentSince >= PutOnAbsentSeconds;
+        absentSince = -1f;
+        if (!longEnough)
+            return;
+        placeAgainPending = true;
+        headWaitUntil = -1f;
+        settleSince = -1f;
+        Debug.Log($"[VMDView] Headset put on again; placing in front once the head is steady and level; t={now:F1} s.", this);
+    }
+
+    // Until the user moves the molecule: place it in front again when its center has been more than
+    // AutoRecenterDegrees from the gaze for AutoRecenterSeconds while the head is steady and level.
+    // Not while it is held, at immersive size, being refitted, with the user inside its bounds, or
+    // with the headset not in use.
+    private void AutoRecenter(Bounds bounds)
+    {
+        Camera head = Camera.main;
+        bool held = grab != null && grab.IsHeld;
+        if (immersive || held || refitFrame >= 0 || head == null || !HeadTracked() || !HeadsetInUse())
+        {
+            settleSince = -1f;
+            return;
+        }
+        Vector3 toCenter = bounds.center - head.transform.position;
+        float off = Vector3.Angle(head.transform.forward, toCenter);
+        if (off < AutoRecenterDegrees || toCenter.magnitude < bounds.extents.magnitude || !GazeLevel(out _, out _))
+        {
+            settleSince = -1f;
+            return;
+        }
+        if (!HeadSettled(AutoRecenterSeconds))
+            return;
+        settleSince = -1f;
+        PlaceAgain($"automatic: molecule {off:F0} deg out of view");
+    }
+
+    // The user moved the molecule (VMDMoleculeGrab after a grab, Recenter, ToggleImmersive), so
+    // automatic recentering stops until the headset is put on again.
+    public void NoteUserMoved(string how)
+    {
+        if (userMoved || ActiveMode != Mode.Headset)
+            return;
+        userMoved = true;
+        if (autoRecenter)
+            Debug.Log($"[VMDView] Molecule moved by the user ({how}); automatic recentering off; t={Time.unscaledTime:F1} s.", this);
     }
 
     // Whether someone is looking through the headset: the OpenXR session is focused (the runtime
@@ -321,7 +491,15 @@ public class VMDXRBootstrap : MonoBehaviour
     {
         if (ActiveMode == Mode.Desktop || molecule == null || xrOrigin == null)
             return;
-        placementReason = "recenter";
+        NoteUserMoved("recenter");
+        PlaceAgain("recenter");
+    }
+
+    // Restore the initial orientation facing the user and fit again in front of where the user
+    // looks (next frame), and put the status panel back in view. 'reason' goes to the log.
+    private void PlaceAgain(string reason)
+    {
+        placementReason = reason;
         molecule.transform.rotation = ViewRotation();
         // The bounds are recomputed in this frame's LateUpdate, after this one, so fit on the
         // next frame.
@@ -340,8 +518,8 @@ public class VMDXRBootstrap : MonoBehaviour
         immersive = !immersive;
         Immersive = immersive;
         Debug.Log($"[VMDXRBootstrap] {(immersive ? "Immersive" : "In-front")} size.", this);
-        Recenter();
-        placementReason = immersive ? "immersive size" : "in-front size";
+        NoteUserMoved("size toggle");
+        PlaceAgain(immersive ? "immersive size" : "in-front size");
     }
 
     // Whether the head camera has a pose yet: an untracked XR camera sits at its Camera Offset's
@@ -353,8 +531,9 @@ public class VMDXRBootstrap : MonoBehaviour
     }
 
     // Whether the head is tracked and has stayed within HeadSettleMeters / HeadSettleDegrees of one
-    // pose for HeadSettleSeconds. Called every frame until the first placement.
-    private bool HeadSettled()
+    // pose for 'seconds'. Called every frame while a placement waits (ReadyToPlace) or a missed one
+    // is watched (AutoRecenter); the two never run in the same frame.
+    private bool HeadSettled(float seconds)
     {
         if (!HeadTracked())
         {
@@ -372,7 +551,7 @@ public class VMDXRBootstrap : MonoBehaviour
             settleRotation = head.localRotation;
             return false;
         }
-        return now - settleSince >= HeadSettleSeconds;
+        return now - settleSince >= seconds;
     }
 
     // Make the XR Origin apply the runtime's tracking origin mode now that XR is running, then allow

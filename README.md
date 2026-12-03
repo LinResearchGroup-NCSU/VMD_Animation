@@ -276,7 +276,7 @@ The Game view also has Play/Pause, Previous, Next and **Speed** buttons. In Simu
 | Right B | Next drawing method for every visible rep, keeping selections and colors: Original → VDW → CPK → QuickSurf → NewCartoon → Original. Original is the scene's own look; a method every rep already used at the start is left out. Presses during a change are ignored. |
 | Right thumbstick left / right | Previous / next frame; repeats while held. Ignored while the molecule is grabbed. |
 | Left X / Y (left A / B on Index controllers) | Back / forward 100 frames. |
-| Left thumbstick click | Recenter: restore orientation and size in front of where you look. |
+| Left thumbstick click | Recenter: restore orientation and size in front of where you look. Until you first grab, recenter or resize the molecule, it also comes back in front by itself when you look ahead for 2 s and it is out of view; after the headset is taken off and put on again, it is placed in front of the new wearer. |
 | Right thumbstick click | Toggle immersive size (stand inside the molecule, 4 m radius); click again for the in-front size. |
 | Right ray + trigger | Press a status-panel button. |
 | Right ray on the molecule | Highlight the part under the ray (see [Highlighting](#highlighting)). |

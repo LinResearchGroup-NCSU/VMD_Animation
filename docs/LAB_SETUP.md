@@ -75,7 +75,7 @@ Steps 1, 2 and 5 are the same as for the Index. Instead of steps 3, 4 and 6:
 | Issue | What to do |
 | --- | --- |
 | The Single Pass Instanced (SPI) player shows one eye only on a Valve Index; cause unknown. | The launchers start the Multi-pass player. Use a launcher without arguments. |
-| The first placement can land off to the side if you look down or away when the headset first sees you. | Face forward and click the left thumbstick (Recenter). |
+| The molecule is placed once you look ahead with a steady head after putting the headset on, so it may take a moment to appear in front. If it still ends up out of view, it comes back by itself when you look ahead for 2 s, until you first grab or move it. | Look straight ahead and hold still for a moment, or click the left thumbstick (Recenter). After the headset is passed to the next person, it is placed in front of them by itself (needs a headset that senses when it is worn). |
 | On the RTX 4060 PC the Quest picture is less sharp than on the RTX 5080 PC. | Expected from the GPU and Link's encoding. For a sharper picture try Meta Horizon Link → Devices → the headset → **Graphics Preferences**. Run demos and large systems on the RTX 5080 PC when possible; the RTX 4060 has 8 GB of video memory. |
 | VMD's own window may look different on the lab PC than on another computer. | Make sure `source animation/render.tcl` ran in full; compare `display get rendermode` and `vmdinfo version` on both machines. The Unity viewer does not depend on VMD's window. |
 

@@ -126,7 +126,10 @@ DEVICE BASIS
      The headset connection was not running when the player started. Close the player
      (click its window, Alt+F4), start the connection, then the Start_*.cmd file again.
    The molecule is not in front of you:
-     Click the left stick. It places the molecule again from where you look now.
+     Look straight ahead and hold still for 2 seconds; until you first grab or move the
+     molecule, it comes back in front by itself. Or click the left stick: it places the
+     molecule again from where you look now. Passing the headset to the next person: when they
+     put it on and look ahead, the molecule is placed in front of them.
    The picture is in one eye only:
      The Start_*.cmd files start the Multi-pass player, which draws each eye separately. If you
      started SPI\Unity_VR_Client.exe directly, or a Start_*.cmd file with SPI after it, close the

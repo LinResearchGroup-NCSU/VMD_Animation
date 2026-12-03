@@ -34,6 +34,8 @@ public class VMDMoleculeGrab : MonoBehaviour
     // Box around the molecule's bounds that controllers and rays can hit, on a child object.
     private BoxCollider grabVolume;
     private XRGrabInteractable grab;
+    // Told about grabs (NoteGrab); found on the first grab.
+    private VMDXRBootstrap bootstrap;
 
     // At least one controller holds the molecule. VMDVRController then ignores the thumbstick,
     // which XR Interaction Toolkit uses for the grab.
@@ -70,7 +72,11 @@ public class VMDMoleculeGrab : MonoBehaviour
         transformer.minimumScaleRatio = MinimumScaleRatio;
         transformer.maximumScaleRatio = MaximumScaleRatio;
 
-        grab.selectEntered.AddListener(args => LogGrab("Grabbed by", args.interactorObject));
+        grab.selectEntered.AddListener(args =>
+        {
+            LogGrab("Grabbed by", args.interactorObject);
+            NoteGrab();
+        });
         grab.selectExited.AddListener(args => LogGrab("Released by", args.interactorObject));
     }
 
@@ -80,6 +86,16 @@ public class VMDMoleculeGrab : MonoBehaviour
             return;
         grab.selectEntered.RemoveAllListeners();
         grab.selectExited.RemoveAllListeners();
+    }
+
+    // A grab after the first placement means the user placed the molecule, so VMDXRBootstrap stops
+    // recentering it automatically. Earlier grabs do not count: an Index controller switched on in
+    // the hand can grab before VMDIndexGrip sets up the trigger grab (and releases that grab).
+    private void NoteGrab()
+    {
+        if (bootstrap == null) bootstrap = FindAnyObjectByType<VMDXRBootstrap>();
+        if (bootstrap != null && bootstrap.Placed)
+            bootstrap.NoteUserMoved("grab");
     }
 
     // "[VMDGrab]" line for one grab or release, with every interactor holding the molecule now.
