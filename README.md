@@ -184,6 +184,17 @@ cd {C:/path/to/VMD_Animation}
 source animation/render.tcl
 ```
 
+**Make sure the scene has a rep, and choose what it shows.** The viewer draws only VMD's visible representations (reps: which atoms, drawn how, colored how; see **Graphics → Representations**), so a molecule without a rep shows nothing. `mol new` adds VMD's default rep, Lines of every atom, which `start_vr.tcl` hides. A molecule made only from a trajectory file (for example `mol addfile` with no molecule loaded) has no rep, no bonds and no atom names. Scripts that use TopoTools (`topo ...`, for example `topo readlammpsdata` for LAMMPS data files) need `package require topotools` first; without it they stop with `invalid command name "topo"`. In either case add your own rep in **Graphics → Representations → Create Rep**, or with commands. The selection and coloring below are an example:
+
+```tcl
+mol representation VDW 1.0 12
+mol selection "protein or nucleic"
+mol color Chain
+mol addrep top
+```
+
+VMD does not recognize the beads of coarse-grained models as `protein` or `nucleic`; select them by `resid`, `name` or `index` instead (`type` is compared as text, so `type 1 to 14` is not types 1 to 14). Select the parts you want to see rather than `all`: `all` also includes the water and ions, often most of the atoms, and every drawn atom's coordinates are sent to the viewer each frame. `vr_prepare` hides water, and Lines or Points reps of more than 60,000 atoms (Step 2).
+
 #### Step 2. Adapt the scene for VR (only if needed)
 
 Unity draws a scene itself (`[Unity live]`: smooth playback, ray highlighting, drawing-method switching) only when every visible rep uses VDW, CPK, Licorice, Bonds, Lines, Points, NewCartoon or QuickSurf with a supported coloring (ColorID, Name, Type, Element, ResName, ResType, ResID, Chain, SegName, Molecule, Backbone, Beta, Occupancy, Mass, Charge, Index and Fragment; NewCartoon also Structure) and an opaque material. `animation/render.tcl` already qualifies, so the sample skips this step. For any other scene, check first:
@@ -196,7 +207,7 @@ vr_prepare            ;# converts the visible reps in place
 
 `vr_prepare` turns DynamicBonds into thin CPK, Dotted and Solvent into small VDW spheres, Tube, Cartoon and Ribbons into NewCartoon, and Surf or MSMS into QuickSurf. It hides water, other molecules and drawing methods Unity cannot draw (for example HBonds or Isosurface), and prints every change. A scene that already qualifies is left unchanged. The result looks close to, not identical to, VMD. Options are listed at the top of [`animation/vr_prepare.tcl`](animation/vr_prepare.tcl).
 
-Lines and Points are sized in screen pixels in VMD, so the headset gives them fixed sizes: a Lines width *w* draws bonds of radius 0.1·*w* Å (and atoms without a bond as small dots), a Points size *s* draws discs of radius 0.3·*s* Å, and neither gets thinner on screen than 1.5 pixels. Every drawn atom's coordinates are sent to Unity each frame, so `vr_prepare` hides Lines and Points reps of more than 60,000 atoms and, by default, all water (`-water spheres` keeps it).
+Lines and Points are sized in screen pixels in VMD, so the headset gives them fixed sizes: a Lines width *w* draws bonds of radius 0.1·*w* Å (and atoms without a bond as small dots), a Points size *s* draws discs of radius 0.3·*s* Å, and neither gets thinner on screen than 1.5 pixels. Every drawn atom's coordinates are sent to Unity each frame, so `vr_prepare` hides Lines and Points reps of more than 60,000 atoms and, by default, all water. `vr_prepare -water spheres` shows all the water whatever its size; with a large water box, playback is then slow.
 
 If `vr_prepare` reports a QuickSurf rep that is too large, or a large or sparse system later looks blocky (the status line says the QuickSurf grid was coarsened), split it:
 

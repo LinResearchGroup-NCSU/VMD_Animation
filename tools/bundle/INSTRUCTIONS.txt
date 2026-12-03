@@ -30,7 +30,23 @@ DEVICE BASIS
    Without it the scene is empty, because start_vr.tcl hides the default Lines.
 
 3. Your own scene instead of the sample: load it with its own script, .vmd file or the VMD
-   menus instead of "source animation/render.tcl", then adapt it BEFORE start_vr.tcl:
+   menus instead of "source animation/render.tcl".
+
+   The viewer shows only VMD's visible representations (reps, listed in Graphics ->
+   Representations). If your molecule has none, or only VMD's default "Lines, all" (which
+   start_vr.tcl hides), nothing appears: add a rep in Graphics -> Representations ->
+   Create Rep, or with these lines (the selection and coloring are an example):
+
+     mol representation VDW 1.0 12
+     mol selection "protein or nucleic"
+     mol color Chain
+     mol addrep top
+
+   Coarse-grained beads are not "protein" or "nucleic" to VMD; select them by resid, name
+   or index. Select the parts you want to see, not "all": "all" includes the water and ions, often
+   most of the atoms, and vr_prepare hides a Lines or Points rep of more than 60,000 atoms.
+
+   Then adapt it BEFORE start_vr.tcl:
 
      source animation/vr_prepare.tcl
      vr_prepare -check

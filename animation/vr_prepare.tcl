@@ -30,9 +30,9 @@
 #   smoothing -> 0; periodic images -> off; automatic selection/color updates -> off;
 #   a transparent material -> an opaque copy named VRPrep_<material>;
 #   unsupported coloring -> Name (NewCartoon: Structure); other drawn molecules -> hidden.
-#   Water reps (every selected atom matches VMD's "water") follow -water. A Lines, Points or
-#   converted rep of that kind with more atoms than -maxatoms is hidden, because Unity would
-#   stream every one of them each frame.
+#   Water reps (every selected atom matches VMD's "water") follow -water. Any other Lines,
+#   Points or converted rep of that kind with more atoms than -maxatoms is hidden, because Unity
+#   would stream every one of them each frame.
 #   Unity's own renderers then draw the scene, so it looks close to, not identical to, VMD.
 #
 # USAGE (VMD Tk Console)
@@ -46,9 +46,11 @@
 #   molid      Molecule to adapt; default "top".
 #   -check     Print what would change and change nothing.
 #   -water     hide (default): hide water reps; 100,000 water atoms stream slowly.
-#              spheres: keep water drawn as Points (or VDW, QuickSurf), and draw any other
-#              water rep as small VDW spheres.
+#              spheres: show all water, whatever -maxatoms says: keep water drawn as Points (or
+#              VDW, QuickSurf), and draw any other water rep as small VDW spheres. Expect slow
+#              playback with a large water box, since every atom is streamed each frame.
 #   -maxatoms  Largest Lines/Points-like rep kept (default 60000); larger ones are hidden.
+#              Water reps under -water spheres are not limited.
 #
 #   Every original setting is recorded and vr_unprepare restores it. Run vr_unprepare before
 #   editing the adapted reps in VMD. A QuickSurf rep that is too large for Unity's grid is
@@ -92,9 +94,12 @@ proc ::vrprep::plan_rep {m r water maxAtoms} {
     set method [string tolower [lindex $style 0]]
     set atoms [::vrprep::count $m $selection]
     set changes {}
-    # Water: every selected atom is water.
+    # Water: every selected atom is water. With -water spheres it is kept whatever its size: the
+    # user asked for it, so -maxatoms does not apply.
+    set isWater 0
     if {$atoms > 0 && [::vrprep::count $m "($selection) and not water"] == 0} {
         if {$water eq "hide"} { return [list [list show 0 "water rep ($atoms atoms) hidden (-water spheres draws it)"]] }
+        set isWater 1
         if {$method ni {vdw quicksurf points}} {
             lappend changes [list style {VDW 0.3 8} "$style -> VDW 0.3 8 (water as small spheres)"]
             set method vdw
@@ -103,8 +108,8 @@ proc ::vrprep::plan_rep {m r water maxAtoms} {
     set newMethod $method
     if {[llength $changes] == 0} {
         if {$method in {lines points}} {
-            # Drawn live as they are; only their size is limited.
-            if {$atoms > $maxAtoms} { return [list [list show 0 "$style ($atoms atoms) hidden: more than -maxatoms $maxAtoms"]] }
+            # Drawn live as they are; only their size is limited (not for water, see above).
+            if {!$isWater && $atoms > $maxAtoms} { return [list [list show 0 "$style ($atoms atoms) hidden: more than -maxatoms $maxAtoms"]] }
         } elseif {$method in $lineMethods} {
             # DynamicBonds becomes thin sticks: the bridge passes CPK's sphere scale and
             # bond radius to Unity times 0.25, so these give a radius of about 0.1.
