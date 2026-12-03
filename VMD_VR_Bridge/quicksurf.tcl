@@ -24,7 +24,7 @@ proc ::vrbridge::quicksurf_metadata {m selection coloring style repIndex} {
     set quality [expr {max(0, min(3, int(round($quality))))}]
     set sel [atomselect $m $selection]
     set code [catch {
-        set colors [::vrbridge::trajectory_atom_colors $sel $coloring]
+        set colors [::vrbridge::trajectory_atom_colors $sel $coloring $m $repIndex]
         set result [format {{"id":%d,"indices":[%s],"radii":[%s],"colors":[%s],"radiusScale":%s,"isovalue":%s,"gridSpacing":%s,"quality":%d}} \
             $repIndex [join [$sel get index] ,] [join [$sel get radius] ,] [join $colors ,] \
             $radiusScale $isovalue $spacing $quality]

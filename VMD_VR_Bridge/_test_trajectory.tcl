@@ -10,11 +10,12 @@
 #
 # Fixture: a molecule of two bonded atoms with eight frames, written to that directory and
 # deleted at the end.
-# It checks: VDW, CPK and QuickSurf metadata (explicit and default QuickSurf parameters);
-# batched reads that leave VMD's frame unchanged; the per-request frame limit; snapshots
-# being private to a client; frame synchronization; invalidation after a selection change;
-# the "supported":false reply for an unsupported coloring, drawing method and dynamic
-# selection; and removal of the snapshot on disconnect.
+# It checks: VDW, CPK, Licorice, Bonds and QuickSurf metadata (explicit and default
+# parameters); batched reads that leave VMD's frame unchanged; the per-request frame limit;
+# snapshots being private to a client; frame synchronization; invalidation after a selection
+# change; the "supported":false reply for an unsupported coloring, drawing method and dynamic
+# selection; and removal of the snapshot on disconnect. The colors themselves are compared with
+# VMD's in _test_colors.tcl.
 #
 # Output: PASS and FAIL lines on the VMD console, and in that directory vdw.json, cpk.json,
 # quicksurf.json (TRAJ_OPEN replies), frames.json (a TRAJ_READ reply) and bridge-result.txt
@@ -108,12 +109,24 @@ if {[catch {
     check quicksurf-reads-coordinates [string match {*"ok":true*} [::vrbridge::handle_command "TRAJ_READ surfaceread $token 0 4" client]]
     mol modstyle 0 $m Quicksurf
     check quicksurf-defaults [string match {*"radiusScale":1.0,"isovalue":0.5,"gridSpacing":1.0,"quality":0*} [::vrbridge::handle_command "TRAJ_OPEN defaults" client]]
-    # Scenes that the coordinate route cannot draw are reported as unsupported.
+    # Color-scale coloring is supported (its colors are checked against VMD in _test_colors.tcl).
     mol modcolor 0 $m Beta
-    check quicksurf-color-fallback [string match {*"supported":false*Color method Beta*} [::vrbridge::handle_command "TRAJ_OPEN beta" client]]
+    check quicksurf-beta-supported [string match {*"supported":true*} [::vrbridge::handle_command "TRAJ_OPEN beta" client]]
+    # Scenes that the coordinate route cannot draw are reported as unsupported.
+    mol modcolor 0 $m Pos
+    check quicksurf-color-fallback [string match {*"supported":false*Color method Pos*} [::vrbridge::handle_command "TRAJ_OPEN pos" client]]
     mol modcolor 0 $m Name
+    # Licorice: spheres and bonds of the style's radius on every atom; radii are 1, so the radius
+    # is sphereScale. A bare "Licorice" means VMD's default 0.3.
+    mol modstyle 0 $m Licorice 0.4 12 12
+    check licorice-supported [string match {*"supported":true*"method":"Licorice","indices":\[0,1\],"radii":\[1.0,1.0\]*"bonds":\[0,1\],"sphereScale":0.4,"bondRadius":0.4*} [::vrbridge::handle_command "TRAJ_OPEN licorice" client]]
     mol modstyle 0 $m Licorice
-    check other-representation-fallback [string match {*"supported":false*Representation Licorice*} [::vrbridge::handle_command "TRAJ_OPEN fallback" client]]
+    check licorice-default [string match {*"method":"Licorice"*"sphereScale":0.3,"bondRadius":0.3*} [::vrbridge::handle_command "TRAJ_OPEN licoricedefault" client]]
+    # Bonds: bond cylinders only (sphereScale 0).
+    mol modstyle 0 $m Bonds 0.2 12
+    check bonds-supported [string match {*"supported":true*"method":"Bonds"*"bonds":\[0,1\],"sphereScale":0,"bondRadius":0.2*} [::vrbridge::handle_command "TRAJ_OPEN bonds" client]]
+    mol modstyle 0 $m Lines
+    check other-representation-fallback [string match {*"supported":false*Representation Lines*} [::vrbridge::handle_command "TRAJ_OPEN fallback" client]]
     mol modstyle 0 $m VDW
     mol selupdate 0 $m on
     check dynamic-selection-fallback [string match {*"supported":false*} [::vrbridge::handle_command "TRAJ_OPEN dynamic" client]]

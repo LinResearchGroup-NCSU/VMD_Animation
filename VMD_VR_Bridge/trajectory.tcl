@@ -44,8 +44,9 @@ proc ::vrbridge::trajectory_disconnect {channel} {
 # as this list differs from the one stored at TRAJ_OPEN. It covers: the top molecule; for each
 # molecule whether it is drawn and its atom, frame and rep counts; for each rep its
 # visibility, style, selection, coloring, material, automatic selection and color updates,
-# periodic images and smoothing; for each visible NewCartoon rep the backbone's secondary
-# structure and the Structure colors; and the color and material definitions.
+# periodic images, smoothing and color-scale range; for each visible NewCartoon rep the
+# backbone's secondary structure and the Structure colors; and the color definitions (color
+# categories, colors and color scale) and material definitions.
 # Unlike scene_signature in static_scene.tcl, the displayed frame is not part of it.
 # Called by trajectory_metadata, and by trajectory_command for every TRAJ_READ, TRAJ_CHECK
 # and TRAJ_SYNC.
@@ -58,6 +59,8 @@ proc ::vrbridge::trajectory_signature {} {
             lappend result [mol showrep $m $r] [molinfo $m get [list [list rep $r] [list selection $r] [list color $r] [list material $r]]]
             lappend result [mol selupdate $r $m] [mol colupdate $r $m]
             lappend result [mol showperiodic $m $r] [mol smoothrep $m $r]
+            # The color-scale range of the rep (trajectory_atom_colors).
+            lappend result [mol scaleminmax $m $r]
             if {[mol showrep $m $r] && [lindex [lindex [molinfo $m get [list [list rep $r]]] 0] 0] eq "NewCartoon"} { set cartoon 1 }
         }
         # The structure codes are per molecule, so they are added once however many NewCartoon
@@ -68,41 +71,123 @@ proc ::vrbridge::trajectory_signature {} {
         }
     }
     # Color edits should also invalidate a running snapshot.
-    foreach category {Name Element Resname Chain Segname} {
+    foreach category {Name Type Element Resname Chain Segname Molecule Highlight} {
         foreach name [colorinfo category $category] { lappend result $category $name [color $category $name] }
     }
+    foreach name [colorinfo category Restype] { lappend result Restype $name [colorinfo category Restype $name] }
     foreach name [colorinfo colors] { lappend result [colorinfo rgb $name] }
+    # A few color-scale entries: a new scale method, midpoint or offset changes them.
+    foreach index {33 289 544 800 1056} { lappend result [colorinfo rgb $index] }
     foreach name [material list] { lappend result $name [material settings $name] }
     return $result
 }
 
-# Per-atom RGB for the static color methods shared by VDW, CPK and QuickSurf.
+# Coloring methods the live renderers support (NewCartoon also supports Structure, see
+# cartoon.tcl). Each gives an atom a color that does not change during playback, so it is looked
+# up once per snapshot. The rules were taken from VMD 1.9.4a53 itself: its Wavefront export
+# names each material by color index, and _test_trajectory.tcl compares these colors with it.
+# - By category: ColorID, Name and Type (first character), Element, ResName, Chain, SegName,
+#   ResType (the residue's Restype class, then that class's color), Molecule (the molecule ID in
+#   the Molecule category), Backbone (Highlight Proback / Nucback for backbone atoms, Nonback
+#   otherwise).
+# - ResID: color index resid mod 32 (not mod 16 as the 1.9.3 User's Guide says).
+# - By value, on the color scale: Beta, Occupancy, Mass, Charge, Index, Fragment. The range is
+#   the rep's "mol scaleminmax" (by default the whole molecule's minimum and maximum, not the
+#   selection's), and value v maps to color index 33 + int((v - min) * (1023 / (max - min))),
+#   computed in single precision as VMD does;
+#   an empty range gives the middle of the scale.
+namespace eval ::vrbridge {
+    variable atom_colorings {ColorID Name Type Element ResName ResType ResID Chain SegName Molecule Backbone Beta Occupancy Mass Charge Index Fragment}
+    variable scale_properties {Beta beta Occupancy occupancy Mass mass Charge charge Index index Fragment fragment}
+}
+
+# x rounded to the nearest single-precision float, as VMD stores and computes it.
+proc ::vrbridge::float32 {x} {
+    binary scan [binary format f $x] f rounded
+    return $rounded
+}
+
+# Per-atom RGB for the coloring methods listed above.
 # sel: an atom selection. coloring: the rep's coloring string, such as "ColorID 1" or "Name".
-# Returns a flat list of r g b values, three per selected atom. ColorID, Name, Element,
-# ResName, Chain and SegName are supported; any other method raises an error, which makes
-# TRAJ_OPEN report the scene as unsupported.
-# Called by trajectory_metadata and by quicksurf_metadata in quicksurf.tcl.
-proc ::vrbridge::trajectory_atom_colors {sel coloring} {
+# m, rep: the molecule ID and rep index, needed by the color-scale methods for the rep's range.
+# Returns a flat list of r g b values, three per selected atom. Any other method raises an
+# error, which makes TRAJ_OPEN report the scene as unsupported.
+# Called by trajectory_metadata, by quicksurf_metadata in quicksurf.tcl and by cartoon_metadata
+# in cartoon.tcl.
+proc ::vrbridge::trajectory_atom_colors {sel coloring {m ""} {rep ""}} {
+    variable scale_properties
     set category [lindex $coloring 0]
-    # Choose the atom property to read and the color category to look it up in. The category
-    # names Resname and Segname differ in case from the coloring methods ResName and SegName.
-    switch -- $category {
-        ColorID { set property index }
-        Name { set property name }
-        Element { set property element }
-        ResName { set property resname; set category Resname }
-        Chain { set property chain }
-        SegName { set property segname; set category Segname }
-        default { error "Color method $category uses the existing renderer" }
-    }
+    # rgb caches the r g b list per looked-up key (a color name, index or category value).
+    set rgb [dict create]
     set colors {}
-    foreach value [$sel get $property] {
-        if {$category eq "ColorID"} { set cname [lindex $coloring 1] } else {
-            # The Name category is looked up by the first character of the atom name.
-            if {$category eq "Name"} { set value [string index $value 0] }
-            set cname [color $category $value]
+    switch -- $category {
+        ColorID {
+            set color [colorinfo rgb [lindex $coloring 1]]
+            for {set i 0} {$i < [$sel num]} {incr i} { lappend colors {*}$color }
         }
-        lappend colors {*}[colorinfo rgb $cname]
+        Name - Type - Element - ResName - Chain - SegName {
+            # The atom property to read and the color category to look it up in. The category
+            # names Resname and Segname differ in case from the coloring methods ResName and
+            # SegName; Name and Type are looked up by their first character.
+            set property [string tolower $category]
+            if {$category eq "ResName"} { set category Resname }
+            if {$category eq "SegName"} { set category Segname }
+            foreach value [$sel get $property] {
+                if {$category in {Name Type}} { set value [string index $value 0] }
+                if {![dict exists $rgb $value]} { dict set rgb $value [colorinfo rgb [color $category $value]] }
+                lappend colors {*}[dict get $rgb $value]
+            }
+        }
+        ResType {
+            foreach resname [$sel get resname] {
+                if {![dict exists $rgb $resname]} {
+                    if {[catch {color Restype $resname} class]} { set class Unassigned }
+                    dict set rgb $resname [colorinfo rgb [colorinfo category Restype $class]]
+                }
+                lappend colors {*}[dict get $rgb $resname]
+            }
+        }
+        ResID {
+            foreach resid [$sel get resid] {
+                set index [expr {int($resid) % 32}]
+                if {![dict exists $rgb $index]} { dict set rgb $index [colorinfo rgb $index] }
+                lappend colors {*}[dict get $rgb $index]
+            }
+        }
+        Molecule {
+            set color [colorinfo rgb [color Molecule [$sel molid]]]
+            for {set i 0} {$i < [$sel num]} {incr i} { lappend colors {*}$color }
+        }
+        Backbone {
+            foreach name {Proback Nucback Nonback} { dict set rgb $name [colorinfo rgb [color Highlight $name]] }
+            foreach row [$sel get {backbone nucleic}] {
+                lassign $row backbone nucleic
+                set name [expr {!$backbone ? "Nonback" : ($nucleic ? "Nucback" : "Proback")}]
+                lappend colors {*}[dict get $rgb $name]
+            }
+        }
+        default {
+            if {![dict exists $scale_properties $category]} { error "Color method $category uses the existing renderer" }
+            if {$m eq "" || $rep eq ""} { error "Color method $category needs the rep's color scale range" }
+            # VMD computes in single precision: scale = 1023 / (max - min), then
+            # index = 33 + (int)((value - min) * scale). In double precision a value at the
+            # maximum of 0..100 would get 1056; VMD gives 1055 (1023 / 100 rounds down).
+            lassign [mol scaleminmax $m $rep] low high
+            set low [::vrbridge::float32 $low]
+            set span [::vrbridge::float32 [expr {[::vrbridge::float32 $high] - $low}]]
+            set scale [expr {$span > 0 ? [::vrbridge::float32 [expr {1023.0 / $span}]] : 0}]
+            foreach value [$sel get [dict get $scale_properties $category]] {
+                if {$span > 0} {
+                    set offset [::vrbridge::float32 [expr {$value - $low}]]
+                    set index [expr {33 + int([::vrbridge::float32 [expr {$offset * $scale}]])}]
+                    set index [expr {min(1056, max(33, $index))}]
+                } else {
+                    set index 544
+                }
+                if {![dict exists $rgb $index]} { dict set rgb $index [colorinfo rgb $index] }
+                lappend colors {*}[dict get $rgb $index]
+            }
+        }
     }
     return $colors
 }
@@ -111,11 +196,12 @@ proc ::vrbridge::trajectory_atom_colors {sel coloring} {
 # trajectory_sessions.
 # Returns the JSON fields, without the enclosing braces: supported, token, molecule,
 # atomCount, frameCount, frame (VMD's displayed frame), matrix (the molecule's
-# global * scale * rotate * center matrix as 16 numbers), reps (the VDW and CPK reps),
-# cartoons (see cartoon.tcl) and quicksurfs (see quicksurf.tcl).
+# global * scale * rotate * center matrix as 16 numbers), reps (the VDW, CPK, Licorice and
+# Bonds reps), cartoons (see cartoon.tcl) and quicksurfs (see quicksurf.tcl).
 # The scene qualifies when the top molecule is the only drawn molecule and has atoms and
-# frames, and every visible rep uses VDW, CPK, NewCartoon or QuickSurf with a fixed selection
-# and coloring, no periodic images, no smoothing and an opaque material. Otherwise an error is
+# frames, and every visible rep uses VDW, CPK, Licorice, Bonds, NewCartoon or QuickSurf with a
+# fixed selection, a supported coloring (see trajectory_atom_colors), no periodic images, no
+# smoothing and an opaque material. Otherwise an error is
 # raised; trajectory_command reports it as "supported":false with the message, and Unity then
 # shows the scene through the VMD mesh route.
 # subset: 1 when the client accepts a streamed subset (see the header); the reply then adds
@@ -143,7 +229,7 @@ proc ::vrbridge::trajectory_metadata {owner {subset 0}} {
         set method [lindex $style 0]
         # animation/render.tcl's "mol representation Quicksurf" keeps VMD's alternate spelling.
         if {[string equal -nocase $method QuickSurf]} { set method QuickSurf }
-        if {$method ni {VDW CPK NewCartoon QuickSurf}} { error "Representation $method uses the existing renderer" }
+        if {$method ni {VDW CPK Licorice Bonds NewCartoon QuickSurf}} { error "Representation $method uses the existing renderer" }
         if {[mol selupdate $r $m] || [mol colupdate $r $m]} { error "Dynamic selections/colors use the existing renderer" }
         if {[mol showperiodic $m $r] ni {{} none} || [mol smoothrep $m $r] != 0} { error "Periodic images/smoothing use the existing renderer" }
         # Element 5 of the material settings is read as the opacity.
@@ -157,15 +243,16 @@ proc ::vrbridge::trajectory_metadata {owner {subset 0}} {
             lappend surfaces [::vrbridge::quicksurf_metadata $m $selection $coloring $style $r]
             continue
         }
-        # VDW and CPK: the selected atoms' indices, radii and colors. CPK adds the bonds
-        # between selected atoms as index pairs, each bond once (lower index first).
+        # VDW, CPK, Licorice and Bonds: the selected atoms' indices, radii and colors. CPK,
+        # Licorice and Bonds add the bonds between selected atoms as index pairs, each bond once
+        # (lower index first).
         set sel [atomselect $m $selection]
         set code [catch {
             set indices [$sel get index]
             set radii [$sel get radius]
-            set colors [::vrbridge::trajectory_atom_colors $sel $coloring]
+            set colors [::vrbridge::trajectory_atom_colors $sel $coloring $m $r]
             set bonds {}
-            if {$method eq "CPK"} {
+            if {$method ne "VDW"} {
                 set selected [dict create]
                 foreach i $indices { dict set selected $i 1 }
                 foreach i $indices neighbors [$sel getbonds] {
@@ -174,14 +261,30 @@ proc ::vrbridge::trajectory_metadata {owner {subset 0}} {
                     }
                 }
             }
-            # Style element 1 is the sphere scale; for CPK, element 2 is the bond radius.
-            # The 0.25 factors for CPK follow VMD's own CPK drawing code (see the links at
-            # the end of docs/COORDINATE_PLAYBACK.md).
+            # Unity draws a sphere of radius radii[i] * sphereScale per atom (none when
+            # sphereScale is 0) and bond cylinders of radius bondRadius. Measured from VMD's own
+            # Wavefront export (see trajectory_atom_colors):
+            # - VDW: style element 1 scales the atom radii.
+            # - CPK: element 1 scales the radii and element 2 is the bond radius, both times 0.25,
+            #   as in VMD's CPK drawing code (see the links at the end of
+            #   docs/COORDINATE_PLAYBACK.md).
+            # - Licorice: element 1 is the radius of every sphere, bonded or not, and of the bonds.
+            # - Bonds: element 1 is the bond radius; no spheres, so an atom without a bond in the
+            #   selection is not drawn.
+            # A bare "Licorice" or "Bonds" style means VMD's default radius, 0.3.
             set sphere [lindex $style 1]
             set bond 0
-            if {$method eq "CPK"} {
-                set sphere [expr {$sphere * 0.25}]
-                set bond [expr {[lindex $style 2] * 0.25}]
+            switch -- $method {
+                CPK {
+                    set sphere [expr {$sphere * 0.25}]
+                    set bond [expr {[lindex $style 2] * 0.25}]
+                }
+                Licorice - Bonds {
+                    set bond [lindex $style 1]
+                    if {$bond eq ""} { set bond 0.3 }
+                    set sphere [expr {$method eq "Licorice" ? $bond : 0}]
+                    set radii [lrepeat [llength $indices] 1.0]
+                }
             }
             lappend reps [format {{"id":%d,"method":"%s","indices":[%s],"radii":[%s],"colors":[%s],"bonds":[%s],"sphereScale":%s,"bondRadius":%s}} $r $method [join $indices ,] [join $radii ,] [join $colors ,] [join $bonds ,] $sphere $bond]
         } message options]

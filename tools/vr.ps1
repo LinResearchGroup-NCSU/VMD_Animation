@@ -547,14 +547,18 @@ function Invoke-Test {
     $bridgeDir = Join-Path $Root 'VMD_VR_Bridge'
     if (-not $env:VMD_COORDINATE_TEST_ROOT) { $env:VMD_COORDINATE_TEST_ROOT = Join-Path $env:TEMP 'VMDCoordinateTests' }
     $failed = 0
-    foreach ($test in @('bridge', 'static_export', 'trajectory', 'cartoon')) {
+    foreach ($test in @('bridge', 'static_export', 'trajectory', 'cartoon', 'colors')) {
         $script = "_test_$test.tcl"
         Write-Step "VMD test $script"
+        # VMD 1.9.4a53 in text mode sometimes crashes during or after a scene export (see
+        # _test_colors.tcl). A script that dies before writing its results runs once more.
+        $passCount = $null; $failCount = $null; $source = $null
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
         $started = Get-Date
         $process = Start-Process -FilePath $vmd -ArgumentList (Join-Args @('-dispdev', 'text', '-e', ".\$script", '-eofexit')) `
             -WorkingDirectory $bridgeDir -PassThru -WindowStyle Hidden
         $null = $process.Handle
-        if (-not $process.WaitForExit(600000)) { $process.Kill(); Write-Warn 'Timed out after 10 minutes.'; $failed++; continue }
+        if (-not $process.WaitForExit(600000)) { $process.Kill(); Write-Warn 'Timed out after 10 minutes.'; break }
 
         # Each script reports in its own place and format (see its header comment).
         $passCount = $null; $failCount = $null; $source = $null
@@ -579,12 +583,16 @@ function Invoke-Test {
             default {
                 $name = 'bridge-result.txt'
                 if ($test -eq 'cartoon') { $name = 'cartoon-result.txt' }
+                if ($test -eq 'colors') { $name = 'colors-result.txt' }
                 $source = Join-Path $env:VMD_COORDINATE_TEST_ROOT $name
                 if ((Test-Path -LiteralPath $source) -and (Get-Item -LiteralPath $source).LastWriteTime -ge $started.AddSeconds(-2)) {
                     $counts = (Get-Content -LiteralPath $source -Raw).Trim() -split '\s+'
                     if ($counts.Count -eq 2) { $passCount = [int]$counts[0]; $failCount = [int]$counts[1] }
                 }
             }
+        }
+        if ($null -ne $passCount) { break }
+        if ($attempt -eq 1) { Write-Warn "VMD exited with code $($process.ExitCode) before writing results; running $script again." }
         }
         if ($null -eq $passCount) { Write-Warn "No result from this run (VMD exit code $($process.ExitCode)); expected $source"; $failed++; continue }
         $line = "passed $passCount, failed $failCount  ($source)"

@@ -22,7 +22,7 @@ using UnityEngine.Rendering;
     // VMD's transform of the molecule at TRAJ_OPEN (global * scale
     // * rotate * center matrices), as 16 values in row-major order.
     public float[] matrix;
-    // The visible reps, one array per renderer: VDW and CPK, NewCartoon, QuickSurf.
+    // The visible reps, one array per renderer: VDW, CPK, Licorice and Bonds; NewCartoon; QuickSurf.
     public VMDAtomRepresentation[] reps;
     public VMDCartoonRepresentation[] cartoons;
     public VMDQuickSurfRepresentation[] quicksurfs;
@@ -36,21 +36,25 @@ using UnityEngine.Rendering;
 // With a streamed subset, positions holds only the streamed atoms and mean is the mean position
 // of all atoms of that frame; TrajectoryController expands it to the full layout above.
 [Serializable] public sealed class VMDCoordinateFrame { public float[] positions, mean; }
-// One visible VDW or CPK rep. 'id' is the VMD rep index and 'method' is "VDW" or "CPK".
+// One visible VDW, CPK, Licorice or Bonds rep. 'id' is the VMD rep index and 'method' the
+// drawing method's name.
 [Serializable] public sealed class VMDAtomRepresentation
 {
     public int id = -1;
     public string method;
     // indices: the selected atoms. bonds: pairs of atom indices, both selected; empty for VDW.
     public int[] indices, bonds;
-    // Per selected atom: its VMD radius, and its color as r, g, b.
+    // Per selected atom: its VMD radius (1 for Licorice and Bonds), and its color as r, g, b.
     public float[] radii, colors;
-    // sphereScale multiplies the radii; bondRadius is the bond cylinder radius, 0 for VDW.
-    // For CPK the bridge sends a quarter of the sphere and bond values of VMD's style.
+    // sphereScale multiplies the radii, and 0 draws no spheres (Bonds); bondRadius is the bond
+    // cylinder radius, 0 for VDW. For CPK the bridge sends a quarter of the sphere and bond
+    // values of VMD's style; for Licorice both are the style's radius (trajectory.tcl).
     public float sphereScale, bondRadius;
+    // Whether this rep draws a sphere per atom.
+    public bool DrawsSpheres => sphereScale > 0f;
 }
 
-// Draws the VDW and CPK reps of the coordinate route with GPU instancing: one shared
+// Draws the VDW, CPK, Licorice and Bonds reps of the coordinate route with GPU instancing: one shared
 // sphere mesh, one shared cylinder mesh, fixed-size instance batches, no per-atom
 // GameObjects. Coordinates stay in a fixed molecular reference frame: the center is
 // taken from the first frame and kept, so the molecule is not recentered every frame.
@@ -132,7 +136,7 @@ public sealed class VMDCoordinateScene : MonoBehaviour
                 if (atom < 0 || atom >= source.atomCount) throw new FormatException("Invalid atom index.");
             foreach (int atom in rep.bonds)
                 if (atom < 0 || atom >= source.atomCount) throw new FormatException("Invalid bond index.");
-            AtomInstanceCount += rep.indices.Length;
+            if (rep.DrawsSpheres) AtomInstanceCount += rep.indices.Length;
             BondInstanceCount += rep.bonds.Length; // Two colored half-bonds per bond.
         }
         Allocate(spheres, AtomInstanceCount);
@@ -148,6 +152,7 @@ public sealed class VMDCoordinateScene : MonoBehaviour
             {
                 var color = new Vector4(rep.colors[i*3], rep.colors[i*3+1], rep.colors[i*3+2], 1);
                 colorByAtom.Add(rep.indices[i], color);
+                if (!rep.DrawsSpheres) continue;
                 sphereAtoms[si] = rep.indices[i]; sphereColors[si] = color;
                 spheres[si / 511].colors[si++ % 511] = color;
             }
@@ -168,8 +173,8 @@ public sealed class VMDCoordinateScene : MonoBehaviour
                     rep.radii[i] * rep.sphereScale * scale * radiusScale);
     }
 
-    // Per atom index, the radius of its drawn sphere in local units, 0 when no VDW or CPK rep
-    // draws it. Set by Initialize.
+    // Per atom index, the radius of its drawn sphere in local units, 0 when no rep here draws a
+    // sphere for it (Bonds draws none). Set by Initialize.
     private float[] sphereRadius;
 
     // Mute every sphere and half-bond whose atom is not in 'selected';
@@ -219,7 +224,7 @@ public sealed class VMDCoordinateScene : MonoBehaviour
 
     // The atom of 'atoms' (atom indices) that a world-space ray meets first in the current frame,
     // and how far along the ray, in world units, it meets it. Every atom is a sphere:
-    // - an atom drawn here as a VDW or CPK sphere uses that sphere's radius, so the pick matches
+    // - an atom drawn here as a VDW, CPK or Licorice sphere uses that sphere's radius, so the pick matches
     //   what is drawn; a sphere that contains the ray origin (the hand) is skipped, so the ray
     //   picks what it points at rather than what the hand is in;
     // - any other atom (NewCartoon, QuickSurf) uses 'maxDistance' angstroms around its center.
@@ -286,7 +291,8 @@ public sealed class VMDCoordinateScene : MonoBehaviour
             {
                 Vector3 p = Point(rep.indices[i]);
                 float radius = rep.radii[i] * rep.sphereScale * scale * radiusScale;
-                spheres[si / 511].matrices[si++ % 511] = root * Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * radius);
+                if (rep.DrawsSpheres)
+                    spheres[si / 511].matrices[si++ % 511] = root * Matrix4x4.TRS(p, Quaternion.identity, Vector3.one * radius);
                 // The bounds allow for the larger of the
                 // sphere and the bond radius around each atom.
                 var atomBounds = new Bounds(p, Vector3.one * (Mathf.Max(radius, rep.bondRadius * scale * radiusScale) * 2));

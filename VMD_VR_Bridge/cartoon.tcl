@@ -38,8 +38,9 @@ proc ::vrbridge::cartoon_structures {sel} {
 
 # Return the r g b color of one backbone atom.
 # coloring: the rep's coloring string. row: the atom's fields, in the order given below.
-# ColorID, Name, Element, ResName, Chain, SegName and Structure are supported; any other
-# method raises an error, which makes TRAJ_OPEN report the scene as unsupported.
+# ColorID, Name, Element, ResName, Chain, SegName and Structure are handled here; any other
+# method raises an error. cartoon_metadata colors the other methods of
+# trajectory_atom_colors (trajectory.tcl) through that procedure instead.
 proc ::vrbridge::cartoon_color {coloring row} {
     # row: index residue chain segname pfrag protein structure name element resname
     set category [lindex $coloring 0]
@@ -148,9 +149,27 @@ proc ::vrbridge::cartoon_metadata {m selection coloring style repIndex} {
         foreach index [$selected get index] {
             if {[dict exists $ordinal $index]} { lappend positions [dict get $ordinal $index] }
         }
+        set positions [lsort -integer -unique $positions]
+        # Coloring methods that cartoon_color does not handle (ResType, ResID, Beta, Index, ...):
+        # look up every drawn residue's atom at once through trajectory_atom_colors.
+        set atomColors ""
+        if {[lindex $coloring 0] ni {ColorID Name Element ResName Chain SegName Structure} && [llength $positions]} {
+            set atoms {}
+            foreach position $positions { lappend atoms [lindex $first $position 0] }
+            set atoms [lsort -integer $atoms]
+            set drawn [atomselect $m [::vrbridge::trajectory_index_text $atoms]]
+            set colorCode [catch {
+                set atomColors [dict create]
+                foreach atom [$drawn get index] {r g b} [::vrbridge::trajectory_atom_colors $drawn $coloring $m $repIndex] {
+                    dict set atomColors $atom [list $r $g $b]
+                }
+            } colorMessage colorOptions]
+            $drawn delete
+            if {$colorCode} { return -options $colorOptions $colorMessage }
+        }
         set chains {}; set indices {}; set carbons {}; set oxygens {}; set structures {}; set colors {}
         set lastKey ""; set previous -2
-        foreach position [lsort -integer -unique $positions] {
+        foreach position $positions {
             set row [lindex $first $position]
             lassign $row index residue chain segment fragment protein structure
             # Never connect across a hidden residue, chain/segment boundary or protein fragment.
@@ -172,7 +191,11 @@ proc ::vrbridge::cartoon_metadata {m selection coloring style repIndex} {
             if {$structure in {H G I}} { set kind 1 }
             if {$structure in {E B}} { set kind 2 }
             lappend structures $kind
-            lappend colors {*}[::vrbridge::cartoon_color $coloring $row]
+            if {$atomColors ne ""} {
+                lappend colors {*}[dict get $atomColors $index]
+            } else {
+                lappend colors {*}[::vrbridge::cartoon_color $coloring $row]
+            }
             set lastKey $key
         }
         if {[llength $indices]} { lappend chains [::vrbridge::cartoon_chain_json $indices $carbons $oxygens $structures $colors] }

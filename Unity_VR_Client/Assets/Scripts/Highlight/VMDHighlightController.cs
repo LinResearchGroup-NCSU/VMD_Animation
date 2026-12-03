@@ -27,7 +27,7 @@ using UnityEngine;
 }
 
 // Highlights a VMD selection without changing VMD: the bridge resolves it to atom indices (SELECT),
-// and the live renderers (VDW/CPK, NewCartoon, QuickSurf) mute every other atom's color.
+// and the live renderers (VDW/CPK/Licorice/Bonds, NewCartoon, QuickSurf) mute every other atom's color.
 // VMD's representations and the trajectory snapshot stay untouched, so nothing reloads, and
 // playback, frame sync and XR placement are unaffected. Clearing restores VMD's exact colors.
 // The VMD mesh route (other drawing methods) is not highlighted.

@@ -186,7 +186,7 @@ source animation/render.tcl
 
 #### Step 2. Adapt the scene for VR (only if needed)
 
-Unity draws a scene itself (`[Unity live]`: smooth playback, ray highlighting, drawing-method switching) only when every visible rep uses VDW, CPK, NewCartoon or QuickSurf with a supported coloring and an opaque material. `animation/render.tcl` already qualifies, so the sample skips this step. For any other scene, check first:
+Unity draws a scene itself (`[Unity live]`: smooth playback, ray highlighting, drawing-method switching) only when every visible rep uses VDW, CPK, Licorice, Bonds, NewCartoon or QuickSurf with a supported coloring (ColorID, Name, Type, Element, ResName, ResType, ResID, Chain, SegName, Molecule, Backbone, Beta, Occupancy, Mass, Charge, Index and Fragment; NewCartoon also Structure) and an opaque material. `animation/render.tcl` already qualifies, so the sample skips this step. For any other scene, check first:
 
 ```tcl
 source animation/vr_prepare.tcl
@@ -194,7 +194,7 @@ vr_prepare -check     ;# prints what would change; changes nothing
 vr_prepare            ;# converts the visible reps in place
 ```
 
-`vr_prepare` turns Lines, Licorice and Bonds into CPK, Points into small VDW spheres, Tube, Cartoon and Ribbons into NewCartoon, and Surf or MSMS into QuickSurf. It hides water, other molecules and drawing methods Unity cannot draw (for example HBonds or Isosurface), and prints every change. A scene that already qualifies is left unchanged. The result looks close to, not identical to, VMD. Run it **before** Step 3: `start_vr.tcl` hides Lines reps, and `vr_prepare` leaves hidden reps alone. Options are listed at the top of [`animation/vr_prepare.tcl`](animation/vr_prepare.tcl).
+`vr_prepare` turns Lines into thin CPK, Points into small VDW spheres, Tube, Cartoon and Ribbons into NewCartoon, and Surf or MSMS into QuickSurf. It hides water, other molecules and drawing methods Unity cannot draw (for example HBonds or Isosurface), and prints every change. A scene that already qualifies is left unchanged. The result looks close to, not identical to, VMD. Run it **before** Step 3: `start_vr.tcl` hides Lines reps, and `vr_prepare` leaves hidden reps alone. Options are listed at the top of [`animation/vr_prepare.tcl`](animation/vr_prepare.tcl).
 
 If `vr_prepare` reports a QuickSurf rep that is too large, or a large or sparse system later looks blocky (the status line says the QuickSurf grid was coarsened), split it:
 
@@ -310,7 +310,7 @@ A highlight mutes the color of every atom outside one part of the molecule; the 
 
 - **Desktop:** H cycles through the parts, then off.
 - **Headset and Simulator:** point the right ray at a part to highlight it; point away and it clears after about 0.25 s. The panel's **Pointing: On/Off** button switches this on and off. In Headset mode, H on the PC keyboard still cycles.
-- Only the live VDW, CPK, NewCartoon and QuickSurf renderers (`[Unity live]`) are highlighted, not the `[VMD mesh]` route.
+- Only the live VDW, CPK, Licorice, Bonds, NewCartoon and QuickSurf renderers (`[Unity live]`) are highlighted, not the `[VMD mesh]` route.
 - The highlight follows rep changes made in VMD and is cleared when the connection to VMD drops.
 
 How the ray picks atoms is described in [docs/DEVELOPER.md](docs/DEVELOPER.md#highlighting).
@@ -349,7 +349,7 @@ Run the commands from the repository root in a Command Prompt or PowerShell (`vr
 | `vr build [-Stereo SPI\|MultiPass\|All]` | Batch-mode Unity build of the Windows player into `Unity_VR_Client/Builds/Windows/<Stereo>/`, through `Assets/Editor/VMDBuild.cs`. Default: Single Pass Instanced. The Unity Editor must not have the project open. Project-settings files that Unity rewrites during the build are restored afterwards. Log: `Builds/logs/build_<Stereo>.log`. |
 | `vr run [-Runtime xrsim\|steamvr\|metalink\|desktop\|<runtime .json>] [-Seconds 60] [-Stop]` | Starts the built player against one runtime (default: Meta XR Simulator), checks that the VMD bridge is listening, follows the player log, prints the mode, the XR start, the molecule placement (`[VMDView]` lines) and the VMD connection, and ends with PASS or FAIL. Arguments after `--` go to the player. Log: `Builds/logs/run_<runtime>_<time>.log`. |
 | `vr deploy [-Target all\|index\|quest] [-SkipBuild] [-LocalExamples]` | Builds SPI and MultiPass (unless `-SkipBuild`) and writes the lab bundle `Builds/deploy/VMD_VR_Lab_<date>_<commit>.zip` (contents below). |
-| `vr test` | Runs the four bridge regression tests in VMD text mode and summarizes them (see [Validation](docs/DEVELOPER.md#validation)). |
+| `vr test` | Runs the five bridge regression tests in VMD text mode and summarizes them (see [Validation](docs/DEVELOPER.md#validation)). |
 
 **Lab bundle.** The zip holds both players, `start_vr.tcl`, the bridge (without its tests), `animation/render.tcl`, `animation/vr_prepare.tcl`, `animation/split_large_reps.tcl`, the sample data, `docs/LAB_SETUP.md`, `INSTRUCTIONS.txt` (from `tools/bundle/`), `run_player.cmd` and the double-click launchers. The lab PC needs no Unity, Git or checkout.
 
@@ -375,7 +375,7 @@ The launchers start the Multi-pass player, because the Single Pass Instanced pla
 ### Known limitations
 
 - VMD and the viewer must run on the same PC; a headset works only as a PC VR display of that PC.
-- `[Unity live]` needs one visible top molecule whose reps all use VDW, CPK, protein NewCartoon or QuickSurf with a supported coloring, a fixed selection and an opaque material. Anything else uses the `[VMD mesh]` route, whose playback deforms exported meshes approximately and which is not highlighted.
+- `[Unity live]` needs one visible top molecule whose reps all use VDW, CPK, Licorice, Bonds, protein NewCartoon or QuickSurf with a supported coloring, a fixed selection and an opaque material. Anything else uses the `[VMD mesh]` route, whose playback deforms exported meshes approximately and which is not highlighted.
 - The viewer's lighting and transparency may differ from VMD's.
 - Air Link and the Steam Link app are untested with the Quest; see [docs/LAB_SETUP.md](docs/LAB_SETUP.md).
 

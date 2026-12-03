@@ -3,14 +3,16 @@
 #
 # WHY IT CAN BE NEEDED
 #   Unity draws a scene itself ("Unity live": smooth playback, ray highlighting, B to switch the
-#   drawing method) only when every visible rep of the top molecule uses VDW, CPK, NewCartoon or
-#   QuickSurf, with a fixed selection and coloring, ColorID/Name/Element/ResName/Chain/SegName
-#   coloring (NewCartoon also Structure), no smoothing, no periodic images and an opaque
-#   material, and no other molecule is drawn. Any other scene falls back to "VMD mesh": VMD
-#   exports the current frame as meshes, which is close to VMD's look but static, drops lines
-#   and points, and is refused by Unity above 500,000 triangles or 128 MB. Visualization
-#   scripts written for VMD (for example data/EGFR_water/view_unwrapped.vmd) usually use Lines,
-#   Licorice, Points, smoothing or transparent materials, so each example needed its own
+#   drawing method) only when every visible rep of the top molecule uses VDW, CPK, Licorice,
+#   Bonds, NewCartoon or QuickSurf, with a fixed selection and coloring, a coloring method from
+#   ColorID, Name, Type, Element, ResName, ResType, ResID, Chain, SegName, Molecule, Backbone,
+#   Beta, Occupancy, Mass, Charge, Index and Fragment (NewCartoon also Structure), no smoothing,
+#   no periodic images and an opaque material, and no other molecule is drawn. Any other scene
+#   falls back to "VMD mesh": VMD exports the current frame as meshes, which is close to VMD's
+#   look but static, drops lines and points, and is refused by Unity above 500,000 triangles or
+#   128 MB. Visualization scripts written for VMD (for example
+#   data/EGFR_water/view_unwrapped.vmd) usually use Lines, Points, smoothing, water or
+#   transparent materials, so each example needed its own
 #   VR script. vr_prepare converts such a scene in place instead, and vr_unprepare undoes it.
 #
 # WHEN TO USE IT
@@ -19,7 +21,7 @@
 #   Run "vr_prepare -check" first to see what would change.
 #
 # WHAT IT CHANGES (only visible reps of the molecule, each change printed)
-#   Lines, Bonds, DynamicBonds, Licorice   -> CPK, at a similar thickness
+#   Lines, DynamicBonds                    -> thin CPK (Licorice and Bonds stay as they are)
 #   Points, Dotted, Solvent                -> small VDW spheres
 #   Tube, Trace, Cartoon, Ribbons, ...     -> NewCartoon (QuickSurf when the selection has
 #                                             nucleic acid, which NewCartoon cannot draw here)
@@ -55,12 +57,13 @@ namespace eval ::vrprep {
     # molid -> list of records {repName setting value ...} and {molecule m drawn}, for undo.
     variable state [dict create]
     # Drawing methods the Unity live route draws.
-    variable live {vdw cpk newcartoon quicksurf}
-    variable lineMethods {lines bonds dynamicbonds licorice}
+    variable live {vdw cpk licorice bonds newcartoon quicksurf}
+    variable lineMethods {lines dynamicbonds}
     variable pointMethods {points dotted solvent}
     variable ribbonMethods {tube trace cartoon ribbons newribbons}
     variable surfaceMethods {surf msms nanoshaper}
-    variable atomColorings {ColorID Name Element ResName Chain SegName}
+    # Coloring methods the Unity live route draws (::vrbridge::atom_colorings in trajectory.tcl).
+    variable atomColorings {ColorID Name Type Element ResName ResType ResID Chain SegName Molecule Backbone Beta Occupancy Mass Charge Index Fragment}
 }
 
 # Resolve "top" (or an empty argument) to a molecule ID and check that it exists.
@@ -97,15 +100,12 @@ proc ::vrprep::plan_rep {m r water maxAtoms} {
     set newMethod $method
     if {[llength $changes] == 0} {
         if {$method in $lineMethods} {
-            # Licorice draws spheres and bonds of its first parameter's radius; the bridge passes
-            # CPK's sphere scale and bond radius to Unity times 0.25, so these give a similar
-            # thickness. Lines and Bonds become thin sticks.
-            set radius 0.3
-            if {$method eq "licorice" && [string is double -strict [lindex $style 1]]} { set radius [lindex $style 1] }
-            if {$method in {lines dynamicbonds}} { set radius 0.1 }
+            # Lines and DynamicBonds become thin sticks: the bridge passes CPK's sphere scale and
+            # bond radius to Unity times 0.25, so these give a radius of about 0.1.
+            set radius 0.1
             set bond [format %.2f [expr {4.0 * $radius}]]
             set sphere [format %.2f [expr {2.4 * $radius}]]
-            if {$method ne "licorice" && $atoms > $maxAtoms} { return [list [list show 0 "$style ($atoms atoms) hidden: more than -maxatoms $maxAtoms"]] }
+            if {$atoms > $maxAtoms} { return [list [list show 0 "$style ($atoms atoms) hidden: more than -maxatoms $maxAtoms"]] }
             lappend changes [list style [list CPK $sphere $bond 12 12] "$style -> CPK $sphere $bond 12 12"]
             set newMethod cpk
         } elseif {$method in $pointMethods} {

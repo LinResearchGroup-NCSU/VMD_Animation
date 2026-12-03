@@ -518,7 +518,7 @@ public class TrajectoryController : MonoBehaviour
     // VMD molecule ID of the current snapshot, -1 without one.
     public int MoleculeId => metadata?.molecule ?? -1;
 
-    // Drawing method of every rep the coordinate route draws (VDW, CPK, NewCartoon, QuickSurf), in
+    // Drawing method of every rep the coordinate route draws (VDW, CPK, Licorice, Bonds, NewCartoon, QuickSurf), in
     // the order of DisplayedRepresentationIds' sources; empty without a snapshot.
     // RepresentationController builds its drawing-method cycle from it.
     public List<string> DisplayedMethods()

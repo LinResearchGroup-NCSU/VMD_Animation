@@ -219,7 +219,7 @@ flowchart TD
     Import -. Scene signature changes while paused .-> Open
 ```
 
-**Unity live compatibility.** One visible top molecule with atoms and frames, and all visible representations must use VDW, CPK, protein NewCartoon or QuickSurf with a supported coloring method, fixed selection and opaque material. Periodic images, smoothing, dynamic selection or color updates, or any unsupported visible representation (such as Lines) select VMD mesh for the whole scene. QuickSurf also requires compute shaders and asynchronous GPU readback. Supported colorings and renderer details: [COORDINATE_PLAYBACK.md](COORDINATE_PLAYBACK.md#implementation-and-scope).
+**Unity live compatibility.** One visible top molecule with atoms and frames, and all visible representations must use VDW, CPK, Licorice, Bonds, protein NewCartoon or QuickSurf with a supported coloring method, fixed selection and opaque material. Periodic images, smoothing, dynamic selection or color updates, or any unsupported visible representation (such as Lines) select VMD mesh for the whole scene. QuickSurf also requires compute shaders and asynchronous GPU readback. Supported colorings and renderer details: [COORDINATE_PLAYBACK.md](COORDINATE_PLAYBACK.md#implementation-and-scope).
 
 **Manual export and import.** Pause playback and use **Export current VMD scene** or call `RefreshFromVMD()`. To import a saved export, set `Local Obj Path` and use **Load local VMD OBJ**, keeping the referenced MTL file alongside the OBJ. Keep `scene.binding` alongside bridge exports if coordinate-driven mesh playback is needed; older OBJ/MTL pairs remain loadable as static geometry. **Return to coordinate view** restores the original atom view. Explicit export/import and atom-view actions leave automatic coordinate rendering until a style change.
 
@@ -238,7 +238,7 @@ flowchart TD
 
 ## Validation
 
-Run the bridge tests in separate VMD text processes from `VMD_VR_Bridge/`, not by sourcing them in an active research session. `vr test` runs all four and summarizes them. By hand, in PowerShell with VMD installed at the default Windows path:
+Run the bridge tests in separate VMD text processes from `VMD_VR_Bridge/`, not by sourcing them in an active research session. `vr test` runs all five and summarizes them. By hand, in PowerShell with VMD installed at the default Windows path:
 
 ```powershell
 cd VMD_VR_Bridge
@@ -248,6 +248,7 @@ cd VMD_VR_Bridge
 $env:VMD_COORDINATE_TEST_ROOT = Join-Path $env:TEMP 'VMDCoordinateTests'
 & 'C:\Program Files\VMD\vmd.exe' -dispdev text -e ./_test_trajectory.tcl -eofexit
 & 'C:\Program Files\VMD\vmd.exe' -dispdev text -e ./_test_cartoon.tcl -eofexit
+& 'C:\Program Files\VMD\vmd.exe' -dispdev text -e ./_test_colors.tcl -eofexit
 ```
 
 | Test | Covers |
@@ -255,6 +256,7 @@ $env:VMD_COORDINATE_TEST_ROOT = Join-Path $env:TEMP 'VMDCoordinateTests'
 | `_test_bridge.tcl` | Command validation, the `HELLO` handshake, port configuration, `SELECT`, `SELECTIONS` and named selections, frame control and clamping, the legacy `HIGHLIGHT`, TCP connection handling and state broadcasts. |
 | `_test_static_export.tcl` | The four drawing methods, complete-backbone NewCartoon, invalid requests, preservation of scene settings, coordinates and frame stepping. Fixtures, manifests and results go to `Unity_VR_Client/Temp/static-export-tests/`. |
 | `_test_trajectory.tcl`, `_test_cartoon.tcl` | Coordinate snapshots and NewCartoon fixtures; see [COORDINATE_PLAYBACK.md](COORDINATE_PLAYBACK.md#verification). |
+| `_test_colors.tcl` | Every coloring method of the live route against the colors VMD itself draws (its POV-Ray scene export), the color-scale range and method, and snapshot invalidation by a color-scale change. |
 
 Unity checks under `Unity_VR_Client/Tests/` cover coordinate playback, NewCartoon reconstruction, QuickSurf GPU rendering and fallback, and the handshake, in isolated Editor projects; see [COORDINATE_PLAYBACK.md](COORDINATE_PLAYBACK.md#verification) for fixture and graphics requirements. These checks do not establish production frame rates or headset readiness. Rerun the applicable tests against the current working tree; historical results are not a current guarantee. Game-view comparison on the intended dataset and headset validation remain necessary.
 

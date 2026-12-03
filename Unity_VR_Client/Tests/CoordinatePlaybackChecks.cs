@@ -236,12 +236,12 @@ public static class CoordinatePlaybackChecks
             Assert(!commands.Exists(x => x.StartsWith("EXPORT_") || x.StartsWith("STEP ") || x.StartsWith("FRAME ")), "VDW/CPK playback never requests geometry export or live stepping");
             // Unsupported scene: the TRAJ_OPEN reply says so, and the mesh route takes over.
             EditorApplication.update -= Tick;
-            metadata.supported = false; metadata.message = "Representation Licorice uses the existing renderer";
+            metadata.supported = false; metadata.message = "Representation Lines uses the existing renderer";
             player.RefreshCoordinates();
             EditorApplication.update += Tick;
             await Until(() => !player.OwnsDisplay);
             Assert(root.GetComponentInChildren<VMDCoordinateScene>() == null, "unsupported representation releases coordinate display");
-            Assert(player.Status.StartsWith("[VMD mesh] ") && player.Status.Contains("Representation Licorice uses the existing renderer"), "unified status names the fallback reason");
+            Assert(player.Status.StartsWith("[VMD mesh] ") && player.Status.Contains("Representation Lines uses the existing renderer"), "unified status names the fallback reason");
             player.enabled = false;
             Assert(player.BufferedFrameCount == 0 && !player.IsPlaying, "disable cancels and releases buffers");
             Debug.Log("COORDINATE PLAYBACK CHECKS PASSED");
